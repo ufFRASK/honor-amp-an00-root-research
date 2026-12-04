@@ -1,5 +1,5 @@
 # HONOR 300 PRO (AMP-AN00) 提权研究笔记
-## 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久），userspace Magisk（无 Zygisk）可用，应用 su 需在管理器手动授权（[docs/09](docs/09-99491-temp-root-magisk.md)）；43499 与 98260（同机理 64560）维持收口（[重启条件与后续方向](docs/07-restart-conditions.md)）
+## 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久），userspace Magisk（无 Zygisk）可用，应用 su 需在管理器手动授权（[docs/09](docs/09-99491-temp-root-magisk.md)）；43499 与 98260（同机理 64560）维持收口，后续有需要再继续
 
 > **关于本仓库**
 >
