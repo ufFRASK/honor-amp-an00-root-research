@@ -1,0 +1,87 @@
+# 已测漏洞与攻击面汇总（截至 2026-12-05）
+
+本页把本项目在 AMP-AN00（`6.1.99-android14-11-g5859fbdbad8c`，user 构建，Enforcing，仅 `adb shell`）上**实际评估/测试过的全部漏洞与攻击面**汇总成一页矩阵：每条给出机理一句话、对本机的适用性结论、是否上机验证过、最终状态。判据细节一律见"来源"列指向的文档；本页不重复论证。
+
+> **列口径**：
+> - **上机「是」** = 利用或排除性实验在真机跑过（触发时序、扫描、探针、崩溃观测等）；
+> - **「可达性实测」** = 只在真机跑过 open/ioctl 等无风险探针，利用本体未上机；
+> - **「未上机」** = 纯静态（源码 / 二进制 / BTF / config）判定，从未在真机执行对应利用。
+> - 判定用语沿用 [docs/08](08-candidate-surfaces-20261115.md) 的 A（可提权候选）/ B（有洞但环境打不到）/ C（仅 DoS）三分法。
+
+## 1. 主线提权 CVE
+
+| # | CVE | 机理一句话 | 本机适用性结论 | 上机 | 最终状态 | 来源 |
+|---|---|---|---|---|---|---|
+| 1 | CVE-2026-99491 | wacom 兄弟设备移除时 `shared->touch_input` 悬垂，pad 事件在已释放 `input_dev` 上触发受控调用链 | 本树未修（< 6.1.193）；uhid/uinput/evdev 全可达；自生成 6.1.99 profile 后整链成立 | **是**（多 boot 复现） | ✅ **已利用成功**：临时 root + userspace Magisk | [docs/09](09-99491-temp-root-magisk.md) |
+| 2 | CVE-2026-98499 | wacom `serial_enforce` 无界 usage 数组越界读，作为 99491 链的 KASLR 泄漏锚点 | idx 推导经 BTF + 反汇编 + 实机复核，端到端控制实验通过 | **是**（实机诊断，随链成功） | ✅ **已利用成功**（99491 链组件） | [docs/09](09-99491-temp-root-magisk.md) |
+| 3 | CVE-2026-98260 | `execve→de_thread` 与 POSIX CPU timer `cleanup_timerqueue` 竞争，`k_itimer` 悬空后 `rb_erase` 形成 8 字节写 | 触发层确定性成立；六类通用载体零命中；同 cache 拿不到可控 node；cred_jar 页复用需 tracefs 分配跟踪而本机 SELinux 全拒 | **是** | ✖ **不可用**（环境不给观测/门控；换环境可接续） | [docs/02](02-98260-64560.md) |
+| 4 | CVE-2026-64560 | 与 98260 同机理（POSIX CPU timer UAF 家族） | 机理与触发同 98260，结论共享 | 未单独上机 | ✖ **不可用**（同 98260） | [docs/02](02-98260-64560.md) |
+| 5 | CVE-2026-43499 | futex PI 栈上伪造 waiter 混入 `rt_mutex_adjust_prio_chain` 消费链 | 载波几何与盖章验证；消费阶段六次崩溃、六个假设全被实验否掉；本机无 oops 通道 | **是** | ✖ **本机结案**（不可用） | [docs/03](03-43499-carrier.md)、[docs/04](04-excluded-hypotheses.md) |
+
+## 2. 独立评估的候选 CVE（2026-11 批次）
+
+| # | CVE | 机理一句话 | 本机适用性结论 | 上机 | 最终状态 | 来源 |
+|---|---|---|---|---|---|---|
+| 6 | CVE-2026-98432 | IPv4 TCP `ireq_opt` 裸 `kfree` 与 RCU 读者竞争（SYN 选项 UAF） | 本树为修前形态且 shell 可达；但按本树指令布局读者窗口仅约 0.1–0.3 µs（softirq、不可抢占），提权链不成立，最多 DoS/偶发 oops | 未上机（静态 + 二进制指令级） | ✖ **不可用**（可达但提权不成立） | 本地评估（未公开全文） |
+| 7 | CVE-2026-43503 | `__pskb_copy_fclone`/`skb_shift` 不传播 `SKBFL_SHARED_FRAG` → `esp_input()` 原地解密写页缓存（DirtyFrag 族） | 本树为更早形态（连 `skb_has_shared_frag` 检查都没有），但触发链需 SA 创建 + `nft dup`/`xt_TEE`（全部 `CAP_NET_ADMIN`）；本树 `USER_NS=n`、`NF_TABLES=n` | 未上机（配置判死） | ✖ **不可用**（环境打不到） | 本地评估（未公开全文） |
+| 8 | CVE-2026-98937 | perf `exclude_kernel=1 + exclude_callchain_kernel=0` 校验缺失，采样旁路拿内核 IP（KASLR slide 完整 2 MiB 值） | 本树未修、`perf_event_paranoid=-1` 使 paranoid 门形同虚设，bypass 静态成立；但对 43499 链不必要（链内所需泄漏均为 P0 直映射别名，与 slide 无关） | 可达性实测（`perf_event_open` OK）；利用未上机 | ◐ **挂起**（可选旁路泄漏，低优先级） | 本地评估（未公开全文） |
+| 9 | CVE-2026-99233 | tracefs 合成事件字段更新时 `event_call` 身份未校验 → 引用计数错乱 | 本树含缺陷（< 6.1.191）；但利用全程需写 tracefs，本机 tracefs 全 `EACCES`（SELinux，非 DAC） | 可达性实测（tracefs 全拒）；利用未上机 | ✖ **不可用**（环境死） | 本地评估（未公开全文） |
+| 10 | CVE-2026-53361 | AF_UNIX 异步 GC `unix_gc` 忘置 `gc_in_progress` 致 GC 重入 | **缺陷不在本树**：本机是旧同步 GC（无 `unix_schedule_gc/__unix_gc`），版本 6.1.99 也低于官方受影响区间下限 6.1.141 | 未上机（无必要） | ✖ **不适用**（漏洞不存在） | 本地评估（未公开全文） |
+| 11 | CVE-2025-40271 | `proc_readdir_de` 的 `rb_erase` 后未 `RB_CLEAR_NODE`，悬垂读 | 本树源码确认未修；但 shell 域找不到无特权 `remove_proc_entry` 触发路径（`/proc/<pid>` 为动态 dentry，不走该 rbtree） | 未上机（触发路径分析） | ◐ **挂起**（代码在、触发不在） | 本地评估（未公开全文） |
+
+## 3. 候选攻击面批次（docs/06 / docs/08）
+
+| # | 面 / CVE | 机理一句话 | 本机适用性结论 | 上机 | 最终状态 | 来源 |
+|---|---|---|---|---|---|---|
+| 12 | eventpoll（CVE-2025-38349 / CVE-2026-46242，同族同判） | `ep_clear_and_put` 解锁后才递减引用，存在 ns 级 UAF 窗口 | 窗口 2–3 ns；**2.0M 次候选 unlock 零命中**（p ≤ 1.5×10⁻⁶），非喷涂形态问题 | **是**（大批量扫描实测） | ✖ **实测排除**（B：窗口不可命中） | [docs/08 §1](08-candidate-surfaces-20261115.md) |
+| 13 | perf ring buffer（CVE-2026-89791 / CVE-2026-23248，同族同判） | `perf_mmap_close` 计数/映射竞态 UAF | `perf_event_open` + mmap 实测全通；但本树 `mmap_count` 为 `atomic_t` 旧语义，两 CVE 所需的 `refcount_set`/加零检查形态不存在 → 命中也不构成 UAF | 可达性实测；语义为静态判定 | ✖ **不可用**（B：本树上限仅 DoS/无 UAF） | [docs/08 §4](08-candidate-surfaces-20261115.md) |
+| 14 | f2fs `atomic_inode` 悬垂指针（上游 e0288584ba 修复对象） | `atomic_inode` 无锁清空后 `f2fs_is_cow_file` 使用侧悬垂 | 唯一真实内存安全缺陷但仅 `background_gc` 可命中（时机不可控）；前台触发需 `CAP_SYS_ADMIN`；后果 panic | 可达性实测（f2fs ioctl OK） | ✖ **不可用**（C：仅 DoS） | [docs/08 §3](08-candidate-surfaces-20261115.md) |
+| 15 | kgsl（`msm_kgsl.ko` 整面） | GPU 驱动 ioctl 族（drawobj/syncpoint 生命周期） | 三档实测可达（ENOTTY/EFAULT/ENODEV）；全接口审计无「用户可控 → 内核写」，仅两处确定性泄漏 | **是**（可达性三档实测） | ✖ **整面判死**（B：无原语） | [docs/08 §2](08-candidate-surfaces-20261115.md) |
+| 16 | binder（含荣耀私有扩展） | 私有 descriptor / transaction_brief 扩展的解析面 | `BINDER_VERSION` 实测 OK；私有扩展逐行检查双检查完整、未见越界；binderfs 调试节点 SELinux 拒 | 可达性实测 + 逐行审计 | ○ **观察面**（无可定位缺陷） | [docs/06](06-other-surfaces.md) |
+| 17 | uhid / uinput | 用户态提交任意 HID 描述符，触发内核 HID 解析 | 实测可 open（shell 在 uhid 组）；本身无已定位缺陷；**后来成为 99491/98499 链的入口** | **是**（open 实测；后成为主战场入口） | ○ **观察面 → 链入口**（间接成功） | [docs/09](09-99491-temp-root-magisk.md) |
+| 18 | ashmem | `ashmem_area` 对象面 | 主节点 shell `EACCES`；别名 `/dev/ashmem<uuid>` 可 open 但无缺陷 | **是**（open 实测） | ✖ **排除**（无缺陷，仅 43499 备选写目标） | [docs/08 §5](08-candidate-surfaces-20261115.md) |
+
+## 4. 厂商私有模块
+
+| # | 模块 | 机理一句话 | 本机适用性结论 | 上机 | 最终状态 | 来源 |
+|---|---|---|---|---|---|---|
+| 19 | `logger.ko` | hwlog 写路径长度/边界检查可绕 | 落点与内容不可控，不构成可控写 | **是**（可达实测 + 反汇编） | ✖ **不可用**（C） | [docs/06](06-other-surfaces.md) |
+| 20 | `hw_memcheck.ko` | `0xAF01–0xAF0B` ioctl 家族缺 pid 权限校验 | 缺校验 ≠ 内存破坏，无 UAF/越界写 | **是**（可达实测） | ✖ **不可用**（C） | [docs/06](06-other-surfaces.md) |
+| 21 | `tango32.ko` | `0x4008/0xc018/0x8004/0x4010/0x400c` 命令族 | 输入校验完整，未见类型混淆 | **是**（可达实测） | ✖ **不可用**（B） | [docs/06](06-other-surfaces.md) |
+
+## 5. 环境可达性快速淘汰批次（探针实测，一次判死）
+
+以下面在只读探针（`probe_reach*`，只建链/立即释放）上一次跑完即淘汰，不再单独立项：
+
+| 面 | 实测淘汰理由 |
+|---|---|
+| BPF（unpriv） | `bpf(BPF_MAP_CREATE)` → `EACCES`（SELinux 直接拒绝） |
+| io_uring | `io_uring_setup` → `EACCES`（SELinux；App 域另有 seccomp） |
+| userfaultfd | → `EPERM`（非特权禁用，无 `CAP_SYS_PTRACE`） |
+| dma-buf heaps | 节点 `cr--r--r-- system system`，且 `DMABUF_HEAPS_*` 未编 |
+| sw_sync / drm render / vhost-vsock | `open` → `EACCES` |
+| netfilter / nftables | `CONFIG_NF_TABLES=n`、iptables 需 `CAP_NET_ADMIN`、`USER_NS=n` 无法自建 netns |
+| 挂载型 f2fs/ext4 镜像解析 | 需 `CAP_SYS_ADMIN` mount |
+| KVM | 无 `/dev/kvm` 节点 |
+| USB / HID 外设 / UVC | 设备为 gadget 端，需物理 host |
+| SCTP / DCCP / RDS / AF_ALG | 配置未开（tipc 加载但 socket 面价值未成立） |
+| vendor 私有节点（IPA/RMNET/adsprpc/spcom/qseecom 等） | 节点属 system/radio/usb 组（0640/0660），shell 无权；唯一 0666 的 vendor 大面是 kgsl（已立项，见 #15） |
+| keys / add_key | 实测 `EINVAL` |
+
+## 6. 汇总统计
+
+| 统计项 | 数 |
+|---|---|
+| 主表条目（CVE + 攻击面） | 21（其中独立 CVE 15 个） |
+| ✅ 已利用成功 | 1 条主线（99491；98499 为其链内组件） |
+| ✖ 判不可用/排除/结案 | 16 条 |
+| ◐ 挂起（代码在、触发不在或低优先） | 2 条（98937、40271） |
+| ○ 观察面（无可定位缺陷） | 2 条（binder、uhid/uinput） |
+| 环境快速淘汰批次 | 12 面 |
+
+**读法**：本机最终只有 99491 一条走通；其余每条的「为什么不行」都有实测或指令级证据——98260/43499 是环境不给观测，53361 是漏洞根本不在，98432/38349 是窗口不可命中，43503/99233 是权限/SELinux 封死。换设备或放宽环境时，此矩阵即为重启优先级清单。
+
+## 7. 说明与边界
+
+- 本页为汇总索引；「本地评估（未公开全文）」条目的完整判据在本地评估笔记中（各 `_assess_*` 目录的 ASSESSMENT.md），仓库只保留结论，避免直接可用的利用步骤。
+- 本仓库不含任何利用二进制、profile 原件或启动脚本本体；不发布绕过 magiskd 授权模型的机制。
