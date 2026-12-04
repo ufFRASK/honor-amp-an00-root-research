@@ -1,5 +1,5 @@
 # HONOR 300 PRO (AMP-AN00) 提权研究笔记
-## 目前进度：项目暂停，CVE-2026-43499和CVE-2026-98260（同机理64560）全部无法推进（[重启条件与后续方向](docs/07-restart-conditions.md)）
+## 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久），userspace Magisk（无 Zygisk）可用，应用 su 需在管理器手动授权（[docs/09](docs/09-99491-temp-root-magisk.md)）；43499 与 98260（同机理 64560）维持收口（[重启条件与后续方向](docs/07-restart-conditions.md)）
 
 > **关于本仓库**
 >
@@ -8,10 +8,11 @@
 > - 引用前请自行复核，尤其是 **43499 消费阶段**：因本机无法获取 oops，该阶段只有"崩溃位置一致"的观测，没有可定位到具体字段的定论。
 > - 本仓库**不含任何可利用二进制**（无 exploit、无镜像、无日志原件），只有文档与只读/零风险的小工具。
 
-HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的两条公开提权路线：
+HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的三条公开提权路线：
 
 | 路线 | 结论 | 文档 |
 |---|---|---|
+| CVE-2026-99491（HID wacom 兄弟设备 `touch_input` UAF） | 链路在本机**实测成立**：临时 root（半持久）+ userspace Magisk（无 Zygisk）；应用 su 需在管理器手动授权 | [docs/09](docs/09-99491-temp-root-magisk.md) |
 | CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪，本机 **SELinux 全拒** ⇒ 环境死 | [docs/02](docs/02-98260-64560.md) |
 | CVE-2026-43499（futex PI 栈上假 waiter） | 载波几何与盖章已验证；消费阶段（`rt_mutex_adjust_prio_chain`）六次崩溃，六个假设全部被实验否掉；本机 **无 oops 通道** ⇒ 结案 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md) |
 
@@ -24,6 +25,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [可观测性与收口依据](docs/05-observability.md)
 - [其它排查面（eventpoll / kgsl / f2fs / perf / 厂商私有）](docs/06-other-surfaces.md)
 - [2026-11-15 候选面批次（eventpoll / kgsl / f2fs / perf / 厂商私有，逐面判据）](docs/08-candidate-surfaces-20261115.md)
+- [99491 临时 root 与 userspace Magisk（2026-12-05 阶段汇报）](docs/09-99491-temp-root-magisk.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
