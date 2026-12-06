@@ -29,7 +29,9 @@
 ## userspace 运行时与模块
 
 - **[Magisk](https://github.com/topjohnwu/Magisk)** —— userspace 守护进程交付端；本机只启动 magiskd、禁用全部 Zygisk 模块，应用 su 授权走管理器手动白名单（[docs/09](docs/09-99491-temp-root-magisk.md) 第 3、4 节）。
-- **[Zygisk Next](https://github.com/Dr-TSNG/ZygiskNext)** —— 设备上的 `zygisksu` 模块；因本机无 magiskinit 补丁、注入点缺失，启动脚本对 Zygisk 相关模块一律 `disable`。
+- **Caffeine 修改版 Magisk（玻璃纤维定制版 30.7 / 30700）** —— 设备侧提供的第三方定制构建与其配套启动器脚本：以 `nsenter` 进入 init 挂载命名空间、sepolicy 预加载的方式启动 magiskd，使模块挂载、su 弹窗、Zygisk-Next 与 LSPosed 在本机可用（[docs/11](docs/11-magisk-boot-chain.md)）。本仓库不包含其二进制与脚本本体。
+- **[Zygisk Next](https://github.com/Dr-TSNG/ZygiskNext)** —— 设备上的 `zygisksu` 模块；12-05 因无 magiskinit 补丁被禁用，12-06 起随 Caffeine 版 Magisk 正常注入（[docs/11](docs/11-magisk-boot-chain.md) 第 4 节）。
+- **[LSPosed](https://github.com/LSPosed/LSPosed)** —— 设备上的 `zygisk_lsposed` 模块；经 Zygisk-Next 注入，bridge 实测成立（[docs/11](docs/11-magisk-boot-chain.md) 第 4 节）。
 - **[Shizuku](https://github.com/RikkaApps/Shizuku)** —— 无 root 获取 shell 上下文的方案，是全部上机实验的执行前提（本仓库未包含其代码）。
 
 ## 工具

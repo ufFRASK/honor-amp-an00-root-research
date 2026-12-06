@@ -2,6 +2,8 @@
 
 43499 / 98260 结案后（[docs/07](07-restart-conditions.md)），主线转向 **CVE-2026-99491**（HID wacom 兄弟设备 `touch_input` UAF；上游 EXP：[woshigenm/CVE-2026-99491-FANXIAOCHAO](https://github.com/woshigenm/CVE-2026-99491-FANXIAOCHAO)）。本页汇报截至 2026-12-05 已实测的成果、当前 root 形态与 su 授权方式。
 
+> **后续进展**：2026-12-06 起已改用 Caffeine 修改版 Magisk，启动链路、`service` 阶段与 Zygisk/LSPosed 实测见 [docs/11](11-magisk-boot-chain.md)。本页第 3、4 节描述的「userspace 无弹窗、Zygisk 不可用」为 12-05 当时形态，已被取代。
+
 > **授权结论先行**：当前形态下，**目标应用使用 su 需要在 Magisk 管理器「超级用户」页手动添加并允许**；未授权应用调用 su 得到的是直接拒绝（无弹窗询问）。原因见第 4 节。本仓库不发布任何绕过 magiskd 授权模型（使未授权应用取得 root）的机制。
 
 ## 1. CVE-2026-99491 链路在本机实测成立
