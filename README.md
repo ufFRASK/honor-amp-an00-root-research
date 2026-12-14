@@ -30,6 +30,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [已测漏洞与攻击面汇总（2026-12-05）](docs/10-tested-vuln-matrix.md)
 - [Magisk 启动链路与阶段说明（Caffeine 修改版，2026-12-06）](docs/11-magisk-boot-chain.md)
 - [LSPosed/Vector 在「事后重启 zygote」时导致黑屏的定位（2026-12-13）](docs/12-lsposed-zygote-black-screen.md)
+- [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
