@@ -1,5 +1,7 @@
 # HONOR 300 PRO (AMP-AN00) 提权研究笔记
-## 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）；LSPosed 在「事后重启 zygote」时会因模块注入卡死导致黑屏 2~3 分钟，已给出规避流程（[docs/12](docs/12-lsposed-zygote-black-screen.md)）；AVB/FEC 改机路线经只读验证在本机不成立（[docs/13](docs/13-avb-fec-feasibility.md)）；43499 与 98260（同机理 64560）维持收口，后续有需要再继续
+### 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）
+
+> 完整进度与各线状态见 [进度汇报](docs/14-progress.md)。
 
 > **关于本仓库**
 >
@@ -32,6 +34,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [Magisk 启动链路与阶段说明（Caffeine 修改版，2026-12-06）](docs/11-magisk-boot-chain.md)
 - [LSPosed/Vector 在「事后重启 zygote」时导致黑屏的定位（2026-12-13）](docs/12-lsposed-zygote-black-screen.md)
 - [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
+- [进度汇报（全部线路，截至 2026-12-14）](docs/14-progress.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
