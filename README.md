@@ -10,12 +10,13 @@
 > - 引用前请自行复核，尤其是 **43499 消费阶段**：因本机无法获取 oops，该阶段只有"崩溃位置一致"的观测，没有可定位到具体字段的定论。
 > - 本仓库**不含任何可利用二进制**（无 exploit、无镜像、无日志原件），只有文档与只读/零风险的小工具。
 
-HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的三条公开提权路线：
+HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的几条公开提权路线：
 
 | 路线 | 结论 | 文档 |
 |---|---|---|
 | CVE-2026-99491（HID wacom 兄弟设备 `touch_input` UAF） | 链路在本机**实测成立**：临时 root（半持久）+ Caffeine 修改版 Magisk；su 弹窗、Zygisk-Next、LSPosed 可用（LSPosed 需按 docs/12 的顺序规避黑屏） | [docs/09](docs/09-99491-temp-root-magisk.md)、[docs/11](docs/11-magisk-boot-chain.md)、[docs/12](docs/12-lsposed-zygote-black-screen.md) |
 | CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪，本机 **SELinux 全拒** ⇒ 环境死 | [docs/02](docs/02-98260-64560.md) |
+| CVE-2026-143204（TCP request-child OOO shallow-copy UAF，UAR） | 模板链在本机 **Stage 0 root 门限不可达**：640 次尝试无一次 `victim_rmem=0`；放宽门限后 Stage A 泄漏对象经 4 MB 页 + 2560 个 2k 对象仍未被覆盖（未释放）⇒ 本触发判死 | [docs/15](docs/15-uar-cve-2026-143204-20261219.md) |
 | CVE-2026-43499（futex PI 栈上假 waiter） | 载波几何与盖章已验证；消费阶段（`rt_mutex_adjust_prio_chain`）六次崩溃，六个假设全部被实验否掉；本机 **无 oops 通道** ⇒ 结案 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md) |
 | AVB/FEC 缺陷改 system（社区思路） | FEC 内核能力在但**未启用**（无 `*-fec` 设备），攻击前提缺失 ⇒ 本机不可行 | [docs/13](docs/13-avb-fec-feasibility.md) |
 | **已测漏洞/面一页汇总** | 15 个 CVE + 若干攻击面逐条：机理一句话、适用性、是否上机、最终状态；**1 条已利用成功（99491）**，其余均有判死/挂起证据 | [docs/10](docs/10-tested-vuln-matrix.md) |
@@ -35,6 +36,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [LSPosed/Vector 在「事后重启 zygote」时导致黑屏的定位（2026-12-13）](docs/12-lsposed-zygote-black-screen.md)
 - [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
 - [进度汇报（全部线路，截至 2026-12-14）](docs/14-progress.md)
+- [UAR（CVE-2026-143204）移植与 Stage 0 判死（2026-12-19）](docs/15-uar-cve-2026-143204-20261219.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
