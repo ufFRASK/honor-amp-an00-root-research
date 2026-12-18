@@ -1,0 +1,212 @@
+# 拿到临时 root 之后：可重开的漏洞线逐条复测（2026-12-19）
+
+> 场景：本机已通过 CVE-2026-99491 取得**临时 root**（`uid=0`，SELinux `Permissive`，仅在本次 boot 有效）。
+> 本文回答一个问题：**这些 root 权限能不能把此前「判死」的漏洞线重新打开**？
+> 结论：能打开**观测与前提验证**，但两条主线的判死理由**没有被推翻，反而被换成更硬的证据**；另有一条线（KernelSU LKM）由「会冻结」改判为**签名强制导致的硬死**。
+
+---
+
+## 0. 结论速览
+
+| 路线 | 旧判（2026-11 ~ 12） | 本次（有 root 后）复测结论 | 关键判据 |
+|---|---|---|---|
+| CVE-2026-99491（临时 root 通道） | 已成立 | **仍成立**，但存活期短：Honor `root_monitor_tee` 检出后 su daemon 数分钟内即消失 | dmesg `rootagent-ca: root_monitor_tee_init: … device is rooted!` |
+| CVE-2026-43499（futex PI 栈上假 waiter） | 「无 oops 通道」→ 结案 | **前提全部证实、结论升级**：三项未验证常量全部对；但新增 poison 实验证明**盖章根本没落到 waiter 上** | 见 §2；3/3 轮无 oops |
+| KernelSU / LKM late-load | 「7 次冻结」→ 死 | **改判为硬死**：`CONFIG_MODULE_SIG_FORCE=y`，未签名模块一律 `ENOKEY` | `insmod: … Key was rejected by service`；dmesg `Loading of unsigned module is rejected` |
+| CVE-2026-98260（POSIX CPU timer UAF） | 卡 tracefs「SELinux 全拒」 | **阻塞解除**：tracefs/kprobe 实测可写可用；但利用本体（载体）仍未完成 | `kprobe_events` 写入成功并实际产出事件 |
+| UAR（CVE-2026-143204） | 判死（640 次无 `rmem=0`） | 不受 root 影响，维持判死 | docs/15 |
+
+---
+
+## 1. root 新带来的三样东西（此前都没有）
+
+| 能力 | 实测输出 | 对研究的意义 |
+|---|---|---|
+| 读 `/proc/cmdline`、`/proc/bootconfig` | 全文可读 | 可以**定案**内核命令行参数 |
+| 读 `/proc/iomem` 的 `Kernel code` | `a8010000-a9c3ffff : Kernel code` | 可以**定案**内核物理装载地址 |
+| 读 `dmesg` + 写 `panic_on_oops` | `echo 0 > /proc/sys/kernel/panic_on_oops` 成功；dmesg 8000+ 行 | **补上了 43499 缺失的 oops 通道**（oops 不再触发 panic 重启） |
+
+另外 `kptr_restrict` 可置 0（读 `/proc/kallsyms` 拿到当次 KASLR），`/sys/kernel/tracing` 可写。
+
+---
+
+## 2. CVE-2026-43499：三项「未验证前提」全部被证实——但结论更糟
+
+`_assess_43499_root/DIAGNOSIS.md` 曾把失败归因为三条**没有验证过的运行时属性**。本次全部拿到硬证据：
+
+### 2.1 `randomize_kstack_offset` 在运行期确实是关的（δ=0 成立）
+
+- `/proc/cmdline` 全文（含 bootconfig 合并项）**没有** `randomize_kstack_offset`；
+- `/proc/bootconfig` 共 36 行，`grep -i -e randomize_kstack -e kstack` **零命中**；
+- 静态配置：`CONFIG_RANDOMIZE_KSTACK_OFFSET=y` 且 `# CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT is not set`。
+
+⇒ 使能路径（cmdline / bootconfig / 编译默认）三条全否 ⇒ 静态键为 false ⇒ **两次系统调用的栈偏移差 δ 恒为 0**。
+
+### 2.2 `P0_KERNEL_PHYS_LOAD` 常量正确
+
+```
+a8010000-a9c3ffff : Kernel code
+aa080000-aa72ffff : Kernel data
+```
+⇒ `_text` 物理装载基址 = `0xa8000000`，与 `target.h` 现值一致（旧值 `0x80000000` 确为错）。同时 `0xa8000000 - 0x80000000 = 0x28000000` 与运行时打印的 `delta=0000000028000000` 吻合，别名算式 `alias = PAGE_OFFSET + delta + img_off` 经手算复核正确。
+
+### 2.3 栈帧几何用 capstone 在**真机 Image** 上复核，完全正确
+
+`work/vmlinux/Image`（与本机 `uname -r` 同版本 g5859fbdbad8c）反汇编：
+
+```
+__arm64_sys_pselect6   sub sp, sp, #0x90
+core_sys_select        sub sp, sp, #0x1c0 ; add x0, sp, #0x50 ; mov w2,#0x100 ; bl memset
+                       add x20, sp, #0x50  (in)  → out=in+size → ex=+2s → res_in=+3s → res_out=+4s
+__arm64_sys_futex      sub sp, sp, #0x80
+futex_wait_requeue_pi  sub sp, sp, #0x1b0 ; add x0, sp, #0x98 ; mov w2,#0x58 ; bl memset
+```
+
+⇒ `B = S - 0x90 - 0x1c0 + 0x50 = S - 0x200`，`waiter = S - 0x80 - 0x1b0 + 0x98 = S - 0x198`，`shift = 0x68/8 = 13`。
+**exploit 里的几何常量、shift、res 位图映射逐项正确。**
+
+### 2.4 复跑现场（v1 构建，sha256 db0b75b2…c8db）
+
+```
+slide stage cmp-requeue-pi … ret=-1 errno=35        ← 每次 100% 命中 CVE 触发点
+slide stage trigger-ok … EDEADLK rollback left dangling pi_blocked_on
+slide fdset layout … nfds=320 words_per_set=5 shift=13 …
+slide stage enter-pselect tid=… nfds=320 timeout=5s
+slide stage consumer-boost-first … pselect_ret=194 pselect_errno=0
+slide stage consumer-boost-ok … nice=1
+slide stage leak-done … sched_ret=0 sched_errno=0
+slide bad leaked pointer=104db9e11685454b              ← boot_id 未变 = 写没发生
+```
+
+触发层、盖章调用、消费调用**三步都成功返回**，唯一缺的就是「写」。
+
+### 2.5 新增决定性实验：poison-lock 判定「盖章有没有落点」
+
+给 `slide.c` 增加 `SLIDE_POISON_LOCK=<hex>`：把假 waiter 的 `lock` 字段（waiter+0x38）
+换成**不可规范地址** `0xffff70000000dead`（48 位 VA 空洞，必然翻译失败）。
+
+判定逻辑：
+
+- 若盖章**落点正确**，消费端 `rt_mutex_adjust_prio_chain` 的 `[783] raw_spin_trylock(&lock->wait_lock)`
+  必然解引用该地址 ⇒ 缺页 oops ⇒ `panic_on_oops=0` 下 dmesg 里能看到该地址（这正是此前缺的 oops 通道）；
+- 若盖章**没落点**，chain 读到的是超时后已被 `remove_waiter()` 清空的真锁 ⇒ 不 oops、不写、立即返回。
+
+实测（3 轮，逐轮相同）：
+
+```
+slide fdset layout … fake_lock=ffff70000000dead
+consumer-boost-first … pselect_ret=182
+consumer-boost-ok … nice=1
+leak-done … sched_ret=0 sched_errno=0
+```
+
+**没有任何 oops，`sched_setattr` 照常返回 0。**
+
+⇒ 结论：**消费端从来没有读到我们盖在栈上的那份 waiter**。
+结合 §2.1–2.3（δ=0 成立、物理常量正确、帧几何正确），
+「δ 随机 / 常量写错」这两种解释**全部被排除**；故障锁定在
+「`task->pi_blocked_on` 所指的那份 waiter 与 pselect 栈帧不是同一块内存」这一环。
+
+### 2.6 已打通的下一步观测手段（本次未跑完）
+
+root 让 `tracefs` 可用，`kprobe` 实测能挂：
+
+```
+echo 'p:adjpi rt_mutex_adjust_prio_chain task=%x0 next_lock=%x3' >> kprobe_events   # 成功
+echo 'p:adjpifn rt_mutex_adjust_pi task=%x0' >> kprobe_events                      # 成功
+```
+
+只要在消费窗口内抓到 `adjpi` 事件并读出 `next_lock`：
+是 `ffff7000…dead` ⇒ 盖章确实被读到（故障在更后面）；是真锁地址 ⇒ 盖章没落点（与 poison 结论一致）。
+把这一步跑完即可把 §2.5 的结论从「推断」变成「直接观测」。
+
+---
+
+## 3. KernelSU / LKM late-load：从「会冻结」改判为「签名强制 → 硬死」
+
+此前记录是「7 次冻结」，本次用 root 直接把原因定死：
+
+```
+# /sys/module/module/parameters/sig_enforce
+Y
+# insmod /data/local/tmp/ksu-now.ko allow_shell=1
+insmod: failed to load /data/local/tmp/ksu-now.ko: Key was rejected by service   (ENOKEY)
+# dmesg
+[ 1163.720605] (0)[7946:insmod] Loading of unsigned module is rejected
+```
+
+静态配置对应：
+
+```
+CONFIG_MODULE_SIG=y
+CONFIG_MODULE_SIG_FORCE=y          ← 关键
+CONFIG_MODULE_SIG_ALL=y
+CONFIG_MODULE_SIG_HASH="sha512"
+CONFIG_MODULE_SIG_KEY="honor_signing_key.pem"
+```
+
+- `sig_enforce` 是 `module_param(..., 0444)` + `bool_enable_only`：**只读、且只能置 1 不能置 0**，root 无法关；
+- `CONFIG_MODULE_SIG_FORCE=y` 意味着即使关得掉 sysfs 参数，`finit_module` 仍然走强制校验；
+- 模块本身没有问题是前提：`ksm-g5859-base.ko` 的 `vermagic` 与本机完全一致
+  （`6.1.99-android14-11-g5859fbdbad8c SMP preempt mod_unload modversions aarch64`），
+  `name=kernelsu`，用 `ko_slide_patch` 按当次 slide 打补丁后仍被拒（`abs_symbols=225`、`_printk` 解析正常）。
+
+⇒ **在不具备内核任意写的前提下，这台机器上不可能加载任何未签名模块。**
+而「内核任意写」正是 43499 / 98260 要拿的东西 ⇒ 该路线与那两条线**互为前提，不可独立成立**。
+
+附带纠正一个旧印象：`/data/adb/ksu`、`/data/adb/modules`（15 个模块）、`ksud 3.3.1` 都能正常操作，
+是因为 `ksud` 在 **built-in / userspace** 模式下工作（`ksud debug info` 明确 `lkm: false`），
+**不代表内核驱动曾经加载过**。
+
+---
+
+## 4. CVE-2026-98260：tracefs 阻塞确认解除
+
+旧判死理由之一是「cred_jar 分配跟踪需要 tracefs，本机 SELinux 全拒」。root 下实测：
+
+```
+echo 1 > /sys/kernel/tracing/events/kmem/kmalloc/enable      → OK
+echo 1 > /sys/kernel/tracing/events/kprobes/enable           → OK，并实际产出事件
+```
+
+⇒ 98260 的**测量前提已经具备**（可做 `kmem_cache_alloc` + `call_site` 过滤、可挂 kprobe 观测 `k_itimer` 生命周期）。
+但本次**没有**推进利用本体：`_assess_98260/ASSESSMENT.md` 里的载体选择（`k_itimer` 悬垂节点 → cred 覆写）
+仍需要单独的开发与上机循环，不能靠 root 直接跳过。状态从「环境死」改为「**可继续**」。
+
+---
+
+## 5. 操作层面新发现（会影响后续排障）
+
+1. **临时 root 存活期很短**：Honor 的 TEE 侧 `root_monitor_tee` 会检出 root 并上报
+   （`rootagent-ca: … device is rooted! ro secure: 1`），实测 su daemon 在数分钟到十几分钟内消失，
+   需要重跑 `/data/local/tmp/fire99491.sh` 重新点亮。
+2. **`/dev/mem` 与 `/proc/kcore` 不要碰**：本次一次 `head -c 64 /dev/mem` 直接把设备打重启（uptime 归零），
+   重启会连带丢掉 99491 root。若要读内核内存，用 kprobe/tracefs 这类有防护的通道。
+3. **adb 在本机很脆**：每次 Shell 调用都会重启 adb server，首连经常 `offline` / `(no serial number)`；
+   `adb reconnect offline` 反而会把序列号搞丢。稳定做法是循环 `adb wait-for-device` + 直接 `adb shell`，
+   且脚本一律推到设备上用 `sh` 跑，避免 PowerShell 把 `|`、引号弄坏。
+4. **`/sdcard/Download` 偶发不可写**：exploit 的 flog 会回退到 `/data/local/tmp/log_*.txt`，取日志两处都要看。
+
+---
+
+## 6. 下一步（按收益排序）
+
+1. **把 §2.6 的 kprobe 观测跑完**：抓 `rt_mutex_adjust_prio_chain` 的 `next_lock`，直接判定「盖章是否被读到」，
+   从而把 43499 的结论从「推断」升级为「观测」；若确认没读到，接着用 kprobe 读 `task->pi_blocked_on`
+   看它到底指向哪个地址（这一步能一次性分清「悬垂指针没建立」和「栈帧错位」）。
+2. **98260 继续**：用已打通的 tracefs/kprobe 做 `k_itimer` 生命周期跟踪，先确认
+   `posix_cpu_timer` 的 UAF 窗口在本机确实成立，再选载体。
+3. **43499 的 KASLR 泄漏阶段可以直接跳过**：有 root 时 `/proc/kallsyms` 就能给出 slide，
+   真正需要验证的是「主路线（fops 劫持）」而不是泄漏；但主路线与泄漏阶段共用同一套 pselect 盖章，
+   所以顺序上仍应先解决 §6.1。
+
+---
+
+## 7. 本次改动与产物
+
+| 项 | 说明 |
+|---|---|
+| `exploit/src/slide.c` | 新增 `SLIDE_POISON_LOCK=<hex>`（仅诊断用，默认不生效），并把 layout 日志改为打印实际使用的 lock 值 |
+| 构建 | `python v1/build_v1.py` → `v1/preload.so` 180400 B，sha256 `db0b75b2091bb75a0ab895ef16a89fe4967b854fad4cdc36ad325ac33008c8db`，ELF64 AArch64 ET_DYN |
+| 设备产物 | `ksu-now.ko`（ko_slide_patch 后）、`kp_adjpi.sh` / `kp2.sh`（kprobe 观测）、`run_poison.sh` |
+| 复现命令 | `LD_PRELOAD=/data/local/tmp/p2.so SLIDE_POISON_LOCK=0xffff70000000dead /system/bin/id` |
