@@ -7,7 +7,7 @@
 >
 > - 本仓库的文档、分析与整理文字由 **AI 辅助生成**。
 > - 实验在真实设备 **AMP-AN00（6.1.99-android14-11-g5859fbdbad8c）** 上由人工配合执行：命令、崩溃与日志均由人在设备上操作和采集，文中带"实测"的结论有对应运行记录支撑。
-> - 引用前请自行复核，尤其是 **43499 消费阶段**：因本机无法获取 oops，该阶段只有"崩溃位置一致"的观测，没有可定位到具体字段的定论。
+> - 引用前请自行复核，尤其是 **43499 消费阶段**：2026-12-19 已在临时 root 下补上 oops 通道（dmesg + `panic_on_oops=0`），并用 poison 实验证明「盖章未落点」；但 `task->pi_blocked_on` 到底指向哪里尚未直接观测，见 [docs/16](docs/16-root-unlock-reopened-routes-20261219.md)。
 > - 本仓库**不含任何可利用二进制**（无 exploit、无镜像、无日志原件），只有文档与只读/零风险的小工具。
 
 HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的几条公开提权路线：
@@ -15,9 +15,10 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 | 路线 | 结论 | 文档 |
 |---|---|---|
 | CVE-2026-99491（HID wacom 兄弟设备 `touch_input` UAF） | 链路在本机**实测成立**：临时 root（半持久）+ Caffeine 修改版 Magisk；su 弹窗、Zygisk-Next、LSPosed 可用（LSPosed 需按 docs/12 的顺序规避黑屏） | [docs/09](docs/09-99491-temp-root-magisk.md)、[docs/11](docs/11-magisk-boot-chain.md)、[docs/12](docs/12-lsposed-zygote-black-screen.md) |
-| CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪，本机 **SELinux 全拒** ⇒ 环境死 | [docs/02](docs/02-98260-64560.md) |
+| CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跳 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪。**2026-12-19 更新：root 下 tracefs/kprobe 已实测可写可用，环境阻塞解除，利用本体未动** | [docs/02](docs/02-98260-64560.md)、[docs/16](docs/16-root-unlock-reopened-routes-20261219.md) |
 | CVE-2026-143204（TCP request-child OOO shallow-copy UAF，UAR） | 模板链在本机 **Stage 0 root 门限不可达**：640 次尝试无一次 `victim_rmem=0`；放宽门限后 Stage A 泄漏对象经 4 MB 页 + 2560 个 2k 对象仍未被覆盖（未释放）⇒ 本触发判死 | [docs/15](docs/15-uar-cve-2026-143204-20261219.md) |
-| CVE-2026-43499（futex PI 栈上假 waiter） | 载波几何与盖章已验证；消费阶段（`rt_mutex_adjust_prio_chain`）六次崩溃，六个假设全部被实验否掉；本机 **无 oops 通道** ⇒ 结案 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md) |
+| CVE-2026-43499（futex PI 栈上假 waiter） | 载波几何与盖章已验证；消费阶段曾在 `rt_mutex_adjust_prio_chain` 六次崩溃。**2026-12-19 更新：三项「未验证前提」全部被 root 下的实测证实（cmdline/bootconfig 无 kstack 随机化、`/proc/iomem` 确认物理基址 0xa8000000、capstone 复核帧几何与 shift=13 无错），仍无写入；新增 poison-lock 实验 3/3 轮无 oops，证明「盖章从未落到 waiter 上」** ⇒ 结案理由从「δ/常量错」升级为「消费端拿不到盖章后的栈 waiter」 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md)、[docs/16](docs/16-root-unlock-reopened-routes-20261219.md) |
+| KernelSU / LKM late-load | **签名强制硬死**：`sig_enforce=Y` + `CONFIG_MODULE_SIG_FORCE=y`，未签名 .ko 一律 `ENOKEY`（`Loading of unsigned module is rejected`）；root 无法关。`/data/adb/{ksu,modules}` 只说明 `ksud` 在 userspace built-in 模式可用，不代表内核驱动曾加载 | [docs/16](docs/16-root-unlock-reopened-routes-20261219.md) |
 | AVB/FEC 缺陷改 system（社区思路） | FEC 内核能力在但**未启用**（无 `*-fec` 设备），攻击前提缺失 ⇒ 本机不可行 | [docs/13](docs/13-avb-fec-feasibility.md) |
 | **已测漏洞/面一页汇总** | 15 个 CVE + 若干攻击面逐条：机理一句话、适用性、是否上机、最终状态；**1 条已利用成功（99491）**，其余均有判死/挂起证据 | [docs/10](docs/10-tested-vuln-matrix.md) |
 
@@ -37,13 +38,14 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
 - [进度汇报（全部线路，截至 2026-12-14）](docs/14-progress.md)
 - [UAR（CVE-2026-143204）移植与 Stage 0 判死（2026-12-19）](docs/15-uar-cve-2026-143204-20261219.md)
+- [拿到临时 root 后：可重开的漏洞线逐条复测（2026-12-19）](docs/16-root-unlock-reopened-routes-20261219.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
 
 ## 一句话
 
-**98260 与 43499 在本机都不是「漏洞不成立」，而是「环境不允许把它变成可控写并观测」**：前者卡在 tracefs 权限，后者卡在内核崩溃日志不可读。两条线的判据、实验方法与被排除项都在本仓库里，换机或拿到可读 pstore 后可以直接接续。
+**98260 与 43499 在本机都不是「漏洞不成立」，而是「环境不允许把它变成可控写并观测」**。2026-12-19 拿到临时 root 后，两条线的「环境」部分已经补上：前者 tracefs/kprobe 打通，后者补上了 dmesg + `panic_on_oops=0` 的 oops 通道，并用 poison 实验把故障点从「δ 随机/常量错」收紧到「消费端拿不到盖章后的栈 waiter」。剩下的是 exploit 本体工作，不再卡在权限。
 
 ## 说明
 
