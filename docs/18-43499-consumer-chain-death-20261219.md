@@ -25,14 +25,14 @@
 
 ## 直接证据（kp10，pid=400 / tid=401，uptime 557.049）
 
-```
+`@
 timeout-403 [001] d..1. 557.049383: adjtip: (rt_mutex_adjust_pi+0x0/0x19c)
     task=0xffffff88746212c0 tprio=121 blocked=0xffffffc04e619ca8
 timeout-403 [001] d..1. 557.049390: adjchain: (rt_mutex_adjust_prio_chain+0x0/0x8e4)
     task=0xffffff88746212c0 lock=0x0 next=0xffffff8920b384d0 waiter=0x0 top=0xffffff88746212c0
 timeout-403 [001] d..3. 557.049396: st5: (rt_mutex_adjust_prio_chain+0xf8/0x8e4)
     res=0x1 lock=0xffffff8920b384d0
-```
+`@
 
 - `next=0xffffff8920b384d0` 与 exploit 自己打印的 `fake_lock=ffffff8920b384d0` 完全一致；
 - `lock=0x0` 是 `rt_mutex_adjust_pi` 传入的 `orig_lock=NULL`；
@@ -44,10 +44,10 @@ timeout-403 [001] d..3. 557.049396: st5: (rt_mutex_adjust_prio_chain+0xf8/0x8e4)
 
 kp9（前一轮，同一触发点）独立复现了同样的前半段：
 
-```
+`@
 timeout-15904 [001] d..1. 1736.980201: adjpi: task=0xffffff8a35ffcb00 tprio=121 blocked=0xffffffc061599ca8
 timeout-15904 [001] d..1. 1736.980203: adjchain: task=0xffffff8a35ffcb00 lock=0x0 next=0xffffff8a3fe104d0 waiter=0x0 top=...
-```
+`@
 
 并在全量 trace 里确认：`node=0xffffffc061599ca8` 的 `rb_erase` 只出现过一次，且是更早
 （1736.907700）futex 正常回滚的 `remove_waiter`（root=真实 pi_mutex+8），
@@ -57,7 +57,7 @@ timeout-15904 [001] d..1. 1736.980203: adjchain: task=0xffffff8a35ffcb00 lock=0x
 
 用真机 Image（`work/vmlinux/Image`，capstone，BASE `0xffffffc008000000`）核对，关键偏移：
 
-```
+`@
 +0x074  ldr  x25,[x19,#0x950]   ; waiter = task->pi_blocked_on
 +0x08c  ldr  x8,[x25,#0x38]     ; waiter->lock
 +0x090  cmp  x27,x8 ; b.ne out  ; next_lock != waiter->lock 早退（未发生）
@@ -75,7 +75,7 @@ timeout-15904 [001] d..1. 1736.980203: adjchain: task=0xffffff8a35ffcb00 lock=0x
 +0x168  bl   rb_erase           ; ← 唯一写原语（st7，从未到达）
 +0x184  str  w8,[x25,#0x44]     ; waiter_update_prio
 +0x1b4  bl   rb_insert          ; rt_mutex_enqueue
-```
+`@
 
 这条路径与 6.1.99 源码 `rt_mutex_adjust_prio_chain()` 的 `RT_MUTEX_MIN_CHAINWALK` 分支一一对应：
 `orig_waiter==NULL` → 跳过 pi_waiters 检查（`w28=1` requeue 保持），
@@ -105,7 +105,7 @@ timeout-15904 [001] d..1. 1736.980203: adjchain: task=0xffffff8a35ffcb00 lock=0x
    0x00..0x28 全部清零（对 4/8 字节锁实现都安全）。
 3. 若页被复用：spray 后加一次自检，要求 4 个哨兵全部回读一致才允许触发；
    不一致就重喷，宁可不触发也不要进链。
-4. 通过后再看 `rb_erase` 是否落地（st6/st7 都出现即证明写原语执行），
+4. 通过后再看 `rb_erase` 是否落地（st7/st6 都出现即证明写原语执行），
    以及 `boot_id` 回读是否拿到 `nfulnl_logger`。
 
 ## 复现脚本
