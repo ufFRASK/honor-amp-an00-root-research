@@ -7,7 +7,7 @@
 >
 > - 本仓库的文档、分析与整理文字由 **AI 辅助生成**。
 > - 实验在真实设备 **AMP-AN00（6.1.99-android14-11-g5859fbdbad8c）** 上由人工配合执行：命令、崩溃与日志均由人在设备上操作和采集，文中带"实测"的结论有对应运行记录支撑。
-> - 引用前请自行复核，尤其是 **43499 消费阶段**：因本机无法获取 oops，该阶段只有"崩溃位置一致"的观测，没有可定位到具体字段的定论。
+> - 引用前请自行复核：**43499 消费阶段**现已用 kprobe + fetchargs 取到字段级证据（[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md)），但本机仍无 pstore/oops 通道，崩溃类结论只能靠 trace 与探针推断。
 > - 本仓库**不含任何可利用二进制**（无 exploit、无镜像、无日志原件），只有文档与只读/零风险的小工具。
 
 HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的三条公开提权路线：
@@ -16,7 +16,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 |---|---|---|
 | CVE-2026-99491（HID wacom 兄弟设备 `touch_input` UAF） | 链路在本机**实测成立**：临时 root（半持久）+ Caffeine 修改版 Magisk；su 弹窗、Zygisk-Next、LSPosed 可用（LSPosed 需按 docs/12 的顺序规避黑屏） | [docs/09](docs/09-99491-temp-root-magisk.md)、[docs/11](docs/11-magisk-boot-chain.md)、[docs/12](docs/12-lsposed-zygote-black-screen.md) |
 | CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪，本机 **SELinux 全拒** ⇒ 环境死 | [docs/02](docs/02-98260-64560.md) |
-| CVE-2026-43499（futex PI 栈上假 waiter） | 载波几何与盖章已验证；消费端已用 kprobe 钉到单指令级：链能进、死在假 lock 页 `rb_leftmost` 解引用；写原语尚未执行 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md)、[docs/18](docs/18-43499-consumer-chain-death-20261219.md) |
+| CVE-2026-43499（futex PI 栈上假 waiter） | 几何与盖章已验证；消费端已用 kprobe 钉到单指令级：链能稳定进入，唯一失败原因是**假 lock 页未被 skb payload 命中**（撞上真 pi_state 则安全返回，撞上用户页则复位）；写原语尚未执行 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md)、[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md) |
 | AVB/FEC 缺陷改 system（社区思路） | FEC 内核能力在但**未启用**（无 `*-fec` 设备），攻击前提缺失 ⇒ 本机不可行 | [docs/13](docs/13-avb-fec-feasibility.md) |
 | **已测漏洞/面一页汇总** | 15 个 CVE + 若干攻击面逐条：机理一句话、适用性、是否上机、最终状态；**1 条已利用成功（99491）**，其余均有判死/挂起证据 | [docs/10](docs/10-tested-vuln-matrix.md) |
 
@@ -38,6 +38,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [2026-12-19 重开各线：99491 临时 root 下的复测计划](docs/16-root-unlock-reopened-routes-20261219.md)
 - [43499 更正：真 payload 是整机 hang 而非 oops（2026-12-19）](docs/17-correction-43499-hang-not-oops-20261219.md)
 - [43499 消费端取证：假 waiter 落点正确、假 lock 页内容错位（2026-12-19）](docs/18-43499-consumer-chain-death-20261219.md)
+- [43499 最后一环：假 lock 页根本不是我们的 payload（2026-12-19）](docs/19-43499-fake-lock-page-not-ours-20261219.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
@@ -46,7 +47,11 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 
 **98260 与 43499 在本机都不是「漏洞不成立」，而是「环境不允许把它变成可控写并观测」**：前者卡在 tracefs 权限，后者卡在内核崩溃日志不可读。两条线的判据、实验方法与被排除项都在本仓库里，换机或拿到可读 pstore 后可以直接接续。
 
-最新（2026-12-19）：43499 已用 kprobe 在真机上把消费端钉到**单条指令级**——假 waiter 落点正确、链能进，死在假 lock 页 `waiters.rb_leftmost` 的垃圾解引用（[docs/18](docs/18-43499-consumer-chain-death-20261219.md)）；写原语 `rb_erase` 尚未执行过。根因收敛到「假 lock 页内容/偏移」这一处可修的参数问题。
+最新（2026-12-19）：43499 已用 kprobe 把消费端钉到**单条指令级**，并用 fetchargs 直接读了假 lock 页的现场——
+假 waiter 落点正确、链能稳定进入，**唯一失败原因是假 lock 页从来不是我们的 skb payload**：撞上活的
+`futex_pi_state` 就安全返回（owner==task → -EDEADLK），撞上被回收的用户页就在 `rb_leftmost` 解引用处 panic
+（[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md)）。
+修法已明确：把假 lock 搬到 waiter 的内核栈上（内容本就在我们手里），彻底去掉对内核页 reclaim 的依赖。
 
 ## 说明
 
