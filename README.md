@@ -1,5 +1,5 @@
 # HONOR 300 PRO (AMP-AN00) 提权研究笔记
-### 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）
+### 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）；**CVE-2026-43499 已在本机跑通任意写 + boot_id 泄漏 KASLR**（[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)）
 
 > 完整进度与各线状态见 [进度汇报](docs/14-progress.md)。
 
@@ -16,7 +16,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 |---|---|---|
 | CVE-2026-99491（HID wacom 兄弟设备 `touch_input` UAF） | 链路在本机**实测成立**：临时 root（半持久）+ Caffeine 修改版 Magisk；su 弹窗、Zygisk-Next、LSPosed 可用（LSPosed 需按 docs/12 的顺序规避黑屏） | [docs/09](docs/09-99491-temp-root-magisk.md)、[docs/11](docs/11-magisk-boot-chain.md)、[docs/12](docs/12-lsposed-zygote-black-screen.md) |
 | CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪，本机 **SELinux 全拒** ⇒ 环境死 | [docs/02](docs/02-98260-64560.md) |
-| CVE-2026-43499（futex PI 栈上假 waiter） | 几何与盖章已验证；消费端已用 kprobe 钉到单指令级，并已按"假 lock 换成地址已知内核页"的修法实测：伪 waiter 11 字全部落位、链以注入的 lock 进入并走过 `raw_spin_trylock`；`rb_erase` 的两次写仍在收口（无害落点实验已备好）；pagemap 取页已判死 | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md)、[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md)、[docs/20](docs/20-43499-known-kernel-page-trylock-20261219.md) |
+| CVE-2026-43499（futex PI 栈上假 waiter） | **已跑通闭环**：伪 waiter 盖章 → 注入已知页假 lock → `rt_mutex_adjust_prio_chain` → `raw_spin_trylock` → `rb_erase` 把 `random_table[4].data` 写成 `loggers` 别名 → `boot_id` 泄漏 `nfulnl_logger` 运行时指针 → 解出 `_text`（与 kallsyms 一致），`EXP_RC=0`；关键修复是 waiter 全程 `SCHED_FIFO(99)` + consumer 同优先级 `FIFO→RR` 触发（避免 `resched_curr` 覆盖内核栈），并发现 kprobe `s1` 自身会压 `pt_regs` 踩掉伪 waiter | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md)、[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md)、[docs/20](docs/20-43499-known-kernel-page-trylock-20261219.md)、[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md) |
 | AVB/FEC 缺陷改 system（社区思路） | FEC 内核能力在但**未启用**（无 `*-fec` 设备），攻击前提缺失 ⇒ 本机不可行 | [docs/13](docs/13-avb-fec-feasibility.md) |
 | **已测漏洞/面一页汇总** | 15 个 CVE + 若干攻击面逐条：机理一句话、适用性、是否上机、最终状态；**1 条已利用成功（99491）**，其余均有判死/挂起证据 | [docs/10](docs/10-tested-vuln-matrix.md) |
 
@@ -40,15 +40,28 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [43499 消费端取证：假 waiter 落点正确、假 lock 页内容错位（2026-12-19）](docs/18-43499-consumer-chain-death-20261219.md)
 - [43499 最后一环：假 lock 页根本不是我们的 payload（2026-12-19）](docs/19-43499-fake-lock-page-not-ours-20261219.md)
 - [43499 第三轮：假 lock 换成地址已知内核页，链已过 trylock（2026-12-19）](docs/20-43499-known-kernel-page-trylock-20261219.md)
+- [43499 终局：任意写落地 + boot_id 泄漏 KASLR 成功（2026-12-20）](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
 
 ## 一句话
 
-**98260 与 43499 在本机都不是「漏洞不成立」，而是「环境不允许把它变成可控写并观测」**：前者卡在 tracefs 权限，后者卡在内核崩溃日志不可读。两条线的判据、实验方法与被排除项都在本仓库里，换机或拿到可读 pstore 后可以直接接续。
+**99491 提供临时 root；43499 已在本机完整跑通「栈上伪 waiter → 任意写 → boot_id 泄漏 KASLR」**，两者的判据与复现资产都在本仓库里；98260 仍卡在 tracefs 权限（环境不允许做成可控写并观测）。
 
-最新（2026-12-19）：43499 已用 kprobe 把消费端钉到**单条指令级**，并用 fetchargs 直接读了假 lock 页的现场——
+最新（2026-12-20，[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)）：43499 终局实测成功——
+`kp46` 中伪 waiter 11 字盖章正确，链以 helper 匿名页 `LOCK=页+0x350` 进入并走过 `raw_spin_trylock`
+（`res=1 q0=1`），`rb_erase` 把 `&random_table[4].data` 写成 `LGR=P0_ALIAS(&loggers[0][0])`
+（`bD/bC bid=0xffffff802a092998`），helper 页的假 lock 等待树也被填成 waiter 指针；
+`/proc/sys/kernel/random/boot_id` 随即读出 `nfulnl_logger=0xffffffd266292a48`，解出
+`_text=0xffffffd264200000`（与 `/proc/kallsyms` 一致）。`EXP_RC=0`，设备不重启。
+
+关键修复：① waiter 全程 `SCHED_FIFO(99)`，consumer 做同 class 同优先级 `FIFO→RR` policy 翻转来调用
+`rt_mutex_adjust_pi`（避免跨 class/降 prio 触发 `resched_curr` IPI 让 `do_notify_resume→__schedule`
+覆盖 waiter 内核栈）；② 定位到 kprobe 自身的 BRK 会在 `poll_select_finish` 入口压 `pt_regs` 踩掉
+伪 waiter（验证探针 `s1` 的伪影），移除危险探针后一次成功；③ 假 lock 页内偏移必须是 `0x350`。
+
+之前的阶段性结论（已由 docs/21 闭环）：43499 曾用 kprobe 把消费端钉到单条指令级——
 假 waiter 落点正确、链能稳定进入，**唯一失败原因是假 lock 页从来不是我们的 payload**：撞上活的
 `futex_pi_state` 就安全返回（owner==task → -EDEADLK），撞上被回收的用户页就在 `rb_leftmost` 解引用处 panic
 （[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md)）。
