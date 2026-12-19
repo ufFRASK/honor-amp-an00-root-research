@@ -35,6 +35,9 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [LSPosed/Vector 在「事后重启 zygote」时导致黑屏的定位（2026-12-13）](docs/12-lsposed-zygote-black-screen.md)
 - [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
 - [进度汇报（全部线路，截至 2026-12-14）](docs/14-progress.md)
+- [2026-12-19 重开各线：99491 临时 root 下的复测计划](docs/16-root-unlock-reopened-routes-20261219.md)
+- [43499 更正：真 payload 是整机 hang 而非 oops（2026-12-19）](docs/17-correction-43499-hang-not-oops-20261219.md)
+- [43499 消费端取证：假 waiter 落点正确、假 lock 页内容错位（2026-12-19）](docs/18-43499-consumer-chain-death-20261219.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
@@ -42,6 +45,8 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 ## 一句话
 
 **98260 与 43499 在本机都不是「漏洞不成立」，而是「环境不允许把它变成可控写并观测」**：前者卡在 tracefs 权限，后者卡在内核崩溃日志不可读。两条线的判据、实验方法与被排除项都在本仓库里，换机或拿到可读 pstore 后可以直接接续。
+
+最新（2026-12-19）：43499 已用 kprobe 在真机上把消费端钉到**单条指令级**——假 waiter 落点正确、链能进，死在假 lock 页 `waiters.rb_leftmost` 的垃圾解引用（[docs/18](docs/18-43499-consumer-chain-death-20261219.md)）；写原语 `rb_erase` 尚未执行过。根因收敛到「假 lock 页内容/偏移」这一处可修的参数问题。
 
 ## 说明
 
