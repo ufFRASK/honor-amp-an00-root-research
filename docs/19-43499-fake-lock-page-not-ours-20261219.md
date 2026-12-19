@@ -11,14 +11,14 @@
 在 `rt_mutex_adjust_prio_chain+0xf8`（`bl raw_spin_trylock` 之后的那条指令）挂一条带 10 个
 fetchargs 的探针，一次把 `x24`（= fake_lock）指向的 0x50 字节窗口拍下来：
 
-```
+`@
 p:stv rt_mutex_adjust_prio_chain+0xf8 res=%x0 wl=+0(%x24):u32 \
     q0=+0(%x24):x64 q1=+8(%x24):x64 q2=+0x10(%x24):x64 q3=+0x18(%x24):x64 \
     q4=+0x20(%x24):x64 q5=+0x28(%x24):x64 q6=+0x30(%x24):x64 q7=+0x38(%x24):x64 \
     q8=+0x40(%x24):x64 q9=+0x48(%x24):x64
 p:stl rt_mutex_adjust_prio_chain+0x130 lb=%x27 lock=%x24
 p:st6 rt_mutex_adjust_prio_chain+0x144 pc=%x8 waiter=%x25
-```
+`@
 
 fetchargs 是安全读，不会因为地址无意义而 panic；探针点本身在 trylock 之后，所以
 `q0` 一定已经被 trylock 写成 1（`res=0x1` 表示抢锁成功）。
@@ -27,21 +27,21 @@ fetchargs 是安全读，不会因为地址无意义而 panic；探针点本身�
 
 第一次进链（pid 16825，uptime 880.689108）：
 
-```
+`@
 stv: res=0x1 wl=1
   q0=0x1                 q1=0xffffffc062a79ca8  q2=0xffffffc062a79ca8
   q3=0xffffff889420b841  q4=0xffffff889420b840  q5=0x1
   q6=0xffffff892d76d400  q7=0x79b5072000        q8=0x99e  q9=0x0
-```
+`@
 
 第二次进链（pid 16829，uptime 880.760327，同一 task 地址 0xffffff889420b840）：
 
-```
+`@
 stv: res=0x1 wl=1
   q0=0x1  q1=0x0  q2=0x605  q3=0x42a  q4=0x22
   q5=0x0  q6=0x0  q7=0x624f2ec000  q8=0x624f338cf0  q9=0x624f33e000
 stl: lb=0x605 lock=0xffffff89357c84d0
-```
+`@
 
 （`st6` 计数为 0，`stl` 只有 1 次；`adjtip` 31 次。stl 之后整机复位。）
 
@@ -67,12 +67,12 @@ stl: lb=0x605 lock=0xffffff89357c84d0
 
 于是链走的是：
 
-```
+`@
 +0x114 ldr x8,[lock+0x18]  → task|1
 +0x11c and x8, #~1         → task
 +0x120 cmp x8, top_task    → 相等
 +0x124 b.eq                → return -EDEADLK
-```
+`@
 
 **安全返回、不写、不崩**——这就是历史上"consumer 安全返回但从不写"的完整解释。
 
@@ -83,7 +83,7 @@ stl: lb=0x605 lock=0xffffff89357c84d0
    （payload 里 `fake_lock+0x00..0x20` 全是 0）。
 2. 现有流程对这个"落点"**没有任何校验**：`prepare_good_kernel_page()` 只在 KernelSnitch 失败时重试，
    spray 之后直接进触发阶段。命中与否全靠运气，于是同一份 payload 表现为
-   "安全返回 / 静默不写 / 撞到 pi_state / 整机 wedge"四种形态。
+   "安全返回 / 静默不写 / grep 到 pi_state / 整机 wedge"四种形态。
 3. 因此 docs/17 里"真 payload 0 崩、毒化 1/4 落点"也需要重新理解：那次毒化崩溃更像是
    **碰巧命中了一个真实内核对象**，不是"payload 落点被证明"。
 
@@ -94,9 +94,9 @@ stl: lb=0x605 lock=0xffffff89357c84d0
 pselect 盖章已经把 0x58 字节的假 waiter 写到 waiter 线程内核栈的确定位置，而且这段内容
 完全由我们控制。`fake_lock` 完全可以指向同一栈帧里一段"读出为 0"的区域，例如
 
-```
+`@
 fake_lock = waiter_addr + 0x40   /* wake_state/prio(0)、deadline(0)、ww_ctx(0) 三个 0 字 */
-```
+`@
 
 这样：
 
@@ -119,7 +119,7 @@ fake_lock = waiter_addr + 0x40   /* wake_state/prio(0)、deadline(0)、ww_ctx(0)
    再用 recv/ashmem 回读；
 2. 或者用我们已验证可用的 kprobe fetchargs（研究阶段）直接 dump `fake_lock` 窗口，
    确认 `q1..q4 == 0` 再触发；
-3. 未命中就重喷（重新 `prepare_kernel_page`），绝不进链——因为进链 = 高概率复位。
+3. 未命中就重喷（重新 `prepare_kernel_page`），绝不进链——因为进链 = 50% 概率复位。
 
 ## 状态
 
