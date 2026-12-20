@@ -1,5 +1,7 @@
 # HONOR 300 PRO (AMP-AN00) 提权研究笔记
-### 目前进度：CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）；**CVE-2026-43499 已在本机跑通任意写 + boot_id 泄漏 KASLR**（[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)；该流程**需已有 root**，无 99491 时纯 adb shell 无法提权，[docs/22](docs/22-43499-no-root-adb-shell-20261220.md)）
+### 目前进度：
+CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）；
+**CVE-2026-43499 已在本机跑通任意写 + boot_id 泄漏 KASLR**（[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)；该流程**需已有 root**，无 99491 时纯 adb shell 无法提权，[docs/22](docs/22-43499-no-root-adb-shell-20261220.md)）
 
 > 完整进度与各线状态见 [进度汇报](docs/14-progress.md)。
 
