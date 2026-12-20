@@ -27,9 +27,9 @@
 | 2026-11-14 ~ 11-20 | 43499 载波与伪造 waiter 实验；六次崩溃、六个假设被否；确认无 oops 通道 |
 | 2026-11-15 | 候选面批次（eventpoll / kgsl / f2fs / perf / 厂商私有）逐面判据 |
 | 2026-12-05 | 98260 收口；99491 打通临时 root；userspace Magisk 阶段汇报 |
-| 2026-12-06 | 改用 Caffeine 修改版 Magisk，inv 命名空间启动链路成型（docs/11） |
+| 2026-12-06 | 改用 Caffeine 修改版 Magisk，init 命名空间启动链路成型（docs/11） |
 | 2026-12-12 ~ 12-13 | LSPosed 黑屏定位：6 组对照实验锁定“事后重启 zygote + 有启用模块”的组合（docs/12）；同步生成 rootkit 与 TUTORIAL |
-| 2026-12-14 | AVB/FEC 路线只读验证并判死（docs/13）；docs/12 与 docs/13 同步至本仓库 |
+| 2026-12-14 | AVB/FEC 路线只读验证并判死（docs/13）；docs/12、docs/13 同步至本仓库 |
 
 ## 4. 当前使用流程（每次开机）
 
