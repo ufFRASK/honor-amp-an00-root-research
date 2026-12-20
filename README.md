@@ -2,7 +2,7 @@
 ### 目前进度：
 CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/11](docs/11-magisk-boot-chain.md)）；
 **CVE-2026-43499 已在本机跑通任意写 + boot_id 泄漏 KASLR**（[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)；该流程**需已有 root**，无 99491 时纯 adb shell 无法提权，[docs/22](docs/22-43499-no-root-adb-shell-20261220.md)）；
-**CVE-2026-98260 的无 root 提权机制可行**（[docs/23](docs/23-98260-noroot-feasibility-20261220.md)）：2026-12-15 由 Hyperbreak.apk 在本机以 shell 身份实测到 `uid=0`，其后 KernelSU 加载步崩（[docs/24](docs/24-hyperbreak-apk-analysis-20261220.md)）
+**CVE-2026-98260 的无 root 提权机制可行**（[docs/23](docs/23-98260-noroot-feasibility-20261220.md)）：2026-12-15 由 Hyperbreak.apk 在本机以 shell 身份实测到 `uid=0`，其后 KernelSU 加载步崩（[docs/24](docs/24-hyperbreak-apk-analysis-20261220.md)）；**2026-12-20 13:20 已在本机以 adb shell 直接复现拿到 root**（`pc98260-su -c id` → `uid=0(root)`，[docs/25](docs/25-98260-shell-to-root-repro-20261220.md)）
 
 > 完整进度与各线状态见 [进度汇报](docs/14-progress.md)。
 
@@ -18,7 +18,7 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 | 路线 | 结论 | 文档 |
 |---|---|---|
 | CVE-2026-99491（HID wacom 兄弟设备 `touch_input` UAF） | 链路在本机**实测成立**：临时 root（半持久）+ Caffeine 修改版 Magisk；su 弹窗、Zygisk-Next、LSPosed 可用（LSPosed 需按 docs/12 的顺序规避黑屏）。注：每跑一次都是一次真实 UAF 赌注，失败不回滚，这是“重复 fire 后卡死重启”的主要原因 | [docs/09](docs/09-99491-temp-root-magisk.md)、[docs/11](docs/11-magisk-boot-chain.md)、[docs/12](docs/12-lsposed-zygote-black-screen.md) |
-| CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪。**2026-12-19：root 下 tracefs/kprobe 已实测可写可用。2026-12-20：Hyperbreak.apk 的 98260 链（`exploit-android-key-ptr`）本机实测以 shell 身份拿到 `uid=0`，无 root 提权机制成立；之后清 `sig_enforce` 加载 KernelSU 那步崩** | [docs/02](docs/02-98260-64560.md)、[docs/16](docs/16-root-unlock-reopened-routes-20261219.md)、[docs/23](docs/23-98260-noroot-feasibility-20261220.md)、[docs/24](docs/24-hyperbreak-apk-analysis-20261220.md) |
+| CVE-2026-98260（POSIX CPU timer UAF） | 触发层确定性成立；六类通用载体跨 cache 零命中；cred_jar 路线依赖 tracefs 分配跟踪。**2026-12-19：root 下 tracefs/kprobe 已实测可写可用。2026-12-20：Hyperbreak 的 98260 链（`exploit-android-key-ptr`）本机以 shell 身份实测到 `uid=0`；同日下午以 adb shell 直接跑 `run6157_full.sh`（`MAGICROOT_98260_KSU=0`，跳过 sig_enforce 清零）复现成功：`pc98260-su -c id` → `uid=0(root)`（rootd su 套接字 `/data/local/tmp/pc98260-root.sock`）；带 KSU 的那条路 12-15 崩在 `[ksu] zero sig_enforce`** | [docs/02](docs/02-98260-64560.md)、[docs/16](docs/16-root-unlock-reopened-routes-20261219.md)、[docs/23](docs/23-98260-noroot-feasibility-20261220.md)、[docs/24](docs/24-hyperbreak-apk-analysis-20261220.md)、[docs/25](docs/25-98260-shell-to-root-repro-20261220.md) |
 | CVE-2026-143204（TCP request-child OOO shallow-copy UAF，UAR） | 模板链在本机 **Stage 0 root 门限不可达**：640 次尝试无一次 `victim_rmem=0`；放宽门限后 Stage A 泄漏对象经 4 MB 页 + 2560 个 2k 对象仍未被覆盖（未释放）⇒ 本触发判死 | [docs/15](docs/15-uar-cve-2026-143204-20261219.md) |
 | CVE-2026-43499（futex PI 栈上假 waiter） | **已跑通闭环**：伪 waiter 盖章 → 注入已知页假 lock → `rt_mutex_adjust_prio_chain` → `raw_spin_trylock` → `rb_erase` 把 `random_table[4].data` 写成 `loggers` 别名 → `boot_id` 泄漏 `nfulnl_logger` 运行时指针 → 解出 `_text`（与 kallsyms 一致），`EXP_RC=0`；关键修复是 waiter 全程 `SCHED_FIFO(99)` + consumer 同优先级 `FIFO→RR` 触发（避免 `resched_curr` 覆盖内核栈），并发现 kprobe `s1` 自身会压 `pt_regs` 踩掉伪 waiter | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md)、[docs/18](docs/18-43499-consumer-chain-death-20261219.md)、[docs/19](docs/19-43499-fake-lock-page-not-ours-20261219.md)、[docs/20](docs/20-43499-known-kernel-page-trylock-20261219.md)、[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)、[docs/22](docs/22-43499-no-root-adb-shell-20261220.md)（无 99491 时纯 adb shell 不能提权） |
 | KernelSU / LKM late-load | **签名强制硬死**：`sig_enforce=Y` + `CONFIG_MODULE_SIG_FORCE=y`，未签名 .ko 一律 `ENOKEY`（`Loading of unsigned module is rejected`）；root 无法关。`/data/adb/{ksu,modules}` 只说明 `ksud` 在 userspace built-in 模式可用，不代表内核驱动曾加载。**Hyperbreak 的绕法**：用 98260 的写原语直接改内核 .data 里的 `sig_enforce` 变量（`[ksu] zero sig_enforce`）；本机 12-15 在该步崩溃/复位，未走完 | [docs/16](docs/16-root-unlock-reopened-routes-20261219.md)、[docs/24](docs/24-hyperbreak-apk-analysis-20261220.md) |
@@ -50,13 +50,14 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 - [43499 无 99491 时纯 adb shell 不能提权：凭据与前提实测评估（2026-12-20）](docs/22-43499-no-root-adb-shell-20261220.md)
 - [98260 能不能无 root 提权：机制可行，本机已由 Hyperbreak 实测到 uid=0（2026-12-20）](docs/23-98260-noroot-feasibility-20261220.md)
 - [Hyperbreak.apk 逆向：98260 链、KernelSU 启动方式与 12-15 那轮为什么“后面不行”（2026-12-20）](docs/24-hyperbreak-apk-analysis-20261220.md)
+- [98260 复现：以 shell 身份跑通 run6157_full.sh 拿到 root（2026-12-20 13:20）](docs/25-98260-shell-to-root-repro-20261220.md)
 - [重启条件与后续方向](docs/07-restart-conditions.md)
 - [工具](tools/README.md)
 - [鸣谢](ACKNOWLEDGEMENTS.md)
 
 ## 一句话
 
-**99491 提供临时 root；43499 已在本机完整跑通「栈上伪 waiter → 任意写 → boot_id 泄漏 KASLR」；98260 的无 root 提权（shell → uid=0）已被 Hyperbreak.apk 在本机实证（其后 KernelSU 加载步崩）**；三者的判据与复现资产都在本仓库里。
+**99491 提供临时 root；43499 已在本机完整跑通「栈上伪 waiter → 任意写 → boot_id 泄漏 KASLR」；98260 已能以 adb shell 无 root 直接复现拿到 `uid=0(root)`（docs/25；KernelSU 加载那步 12-15 崩在 sig_enforce 清零）**；三者的判据与复现资产都在本仓库里。
 
 最新（2026-12-20，[docs/21](docs/21-43499-write-primitive-and-kaslr-leak-20261219.md)）：43499 终局实测成功——
 `kp46` 中伪 waiter 11 字盖章正确，链以 helper 匿名页 `LOCK=页+0x350` 进入并走过 `raw_spin_trylock`
@@ -98,6 +99,13 @@ shell 下 `/proc/slabinfo` 可读（`tracefs` 只读、`kmalloc/enable` 写不�
 把内核 .data 的 `sig_enforce` 清零以加载未签名的 KernelSU 模块，日志到此截断（后 885 字节为 0），
 新写入的 19.3 MB `kallsyms-manager.txt`、5.3 MB `syms-manager-runtime.txt`、`98260-check.json`、
 `98260-verify.*` 重启后全为 0 —— 即该步内核崩/复位，KernelSU 未加载成（“后面不行”的直接证据）。
+
+**98260 无 root 复现成功（2026-12-20 13:20，[docs/25](docs/25-98260-shell-to-root-repro-20261220.md)）**：
+以 adb shell（uid 2000）在设备上直接跑 Hyperbreak 的 `run6157_full.sh`，设 `MAGICROOT_98260_KSU=0`
+（让 exploit 跳过 `[ksu] zero sig_enforce`，直接起 rootd）：`98260_SUCCESS=1`、`98260_CHAIN_END=OK`，
+`/data/local/tmp/magic/98260-g5859/pc98260-su -c id` 返回 `uid=0(root) gid=0(root) groups=0(root)`，
+`/proc/self/status` 的 Uid/Gid 全 0。`sig_enforce` 未动（仍 Y），KernelSU 未加载；root 只活在本 boot，
+不要杀 exploit 进程，重启后需重跑。
 
 ## 说明
 
