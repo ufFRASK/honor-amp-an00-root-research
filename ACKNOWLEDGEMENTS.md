@@ -40,6 +40,14 @@
 - **[ExtractKit](https://github.com/qq2770355800/ExtractKit)** —— 内置多机型内核 profile；我们用它交叉核对了本机 `g5859fbdbad8c` 的若干符号地址（结论一致），但未使用其利用载荷。
 - **[capstone](https://github.com/capstone-engine/capstone)** —— 反汇编与函数对比工具（kdis/指令级核对）。
 
+## 2026-12-26 静态评估引用的公开仓与工具
+
+- **[ExtractKit](https://github.com/qq2770355800/ExtractKit)**（9.770 / versionCode 959）—— 本次重新对照其现役六链（53361/99235/99491/143204/98260/97935）与 `calibrate-98260.py`、`Ek97935Calibrator`、`EkProfileForge`、`ek-loader`/`ek-extractko`/`ksu_stage.sh`/`ek_finalize.sh` 等工具；离线产出了本机 6.1.99 的 98260 profile 与全符号表（见 [docs/08](docs/08-candidate-surfaces-20261115.md) 2026-12-26 节）。
+- **[AwesomeHyper](https://github.com/AwesomeHyper)** —— 2026-12-26 后续方向九项与相关仓的来源：`CVE-2026-143466`（首选蓝本 `cred_chain_final.c`）、`CVE-2026-99490`、`CVE-2026-90329`、`CVE-2026-80770`、`CVE-2026-99489`、`CVE-2026-99163`、`CVE-2026-64366`、`CVE-2026-80775`、`CVE-2026-80521`，以及 `CVE-2026-97935` / `CVE-2026-99235` / `CVE-2026-143204` / `MagicRoot` / `Shark` / `HyperBreak` 等。
+- **[woshigenm](https://github.com/woshigenm)** —— `CVE-2026-98937`（perf callchain slide oracle）、`CVE-2026-98260`、`CVE-2026-99491`、`CVE-2026-53361`、`CVE-2026-98499`、`OTA-payload-extract`。
+- **[V4bel/UAR](https://github.com/V4bel/UAR)** —— CVE-2026-143466 的原始 Use-After-Rebirth 根因报告（1/8）。
+- **DirtyFrag / DirtyWrap 系** —— [V4bel/dirtyfrag](https://github.com/V4bel/dirtyfrag)（含 issue #23 的 6.1 偶然缓解分析）、[diabl0w/DFRoot](https://github.com/diabl0w/DFRoot)、[combeng6th/DirtyInit](https://github.com/combeng6th/DirtyInit)、[agusnicco/DirtyWrap](https://github.com/agusnicco/DirtyWrap)；用于 CVE-2026-43284 / CVE-2026-145930 的本机静态判定。
+
 ## 说明
 
 - 本仓库**不包含**上述任何项目的利用二进制或私有代码；只引用公开思路与公开文档。

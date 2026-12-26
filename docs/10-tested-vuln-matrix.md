@@ -1,6 +1,7 @@
 # 已测漏洞与攻击面汇总（截至 2026-12-26）
 
 > **2026-12-26 更新**：98260 与 43499 的最终状态已改变（见下 #3/#5），KernelSU/LKM 已走通（见 [docs/02](02-98260-64560.md) 末节与 [docs/14](14-progress.md)）；本页 2026-12-05 时的“均不可用”结论已过时。
+> **2026-12-26 静态评估批次（未上机）**：新增六 CVE 候选批次（43284 / 97935 / 99235 / 145930；53361 与 98937 已在 #8/#10 按 2026-12-26 复核更新）与后续方向九项（143466 / 99490 / 90329 / 80770 / 99163 / 99489 / 64366 / 80775 / 80521），见 §2b；均为**纯静态、未在真机执行对应利用**，详细判据见 [docs/08](08-candidate-surfaces-20261115.md) 的 2026-12-26 三节。
 
 本页把本项目在 AMP-AN00（`6.1.99-android14-11-g5859fbdbad8c`，user 构建，Enforcing，仅 `adb shell`）上**实际评估/测试过的全部漏洞与攻击面**汇总成一页矩阵：每条给出机理一句话、对本机的适用性结论、是否上机验证过、最终状态。判据细节一律见"来源"列指向的文档；本页不重复论证。
 
@@ -26,10 +27,39 @@
 |---|---|---|---|---|---|---|
 | 6 | CVE-2026-98432 | IPv4 TCP `ireq_opt` 裸 `kfree` 与 RCU 读者竞争（SYN 选项 UAF） | 本树为修前形态且 shell 可达；但按本树指令布局读者窗口仅约 0.1–0.3 µs（softirq、不可抢占），提权链不成立，最多 DoS/偶发 oops | 未上机（静态 + 二进制指令级） | ✖ **不可用**（可达但提权不成立） | 本地评估（未公开全文） |
 | 7 | CVE-2026-43503 | `__pskb_copy_fclone`/`skb_shift` 不传播 `SKBFL_SHARED_FRAG` → `esp_input()` 原地解密写页缓存（DirtyFrag 族） | 本树为更早形态（连 `skb_has_shared_frag` 检查都没有），但触发链需 SA 创建 + `nft dup`/`xt_TEE`（全部 `CAP_NET_ADMIN`）；本树 `USER_NS=n`、`NF_TABLES=n` | 未上机（配置判死） | ✖ **不可用**（环境打不到） | 本地评估（未公开全文） |
-| 8 | CVE-2026-98937 | perf `exclude_kernel=1 + exclude_callchain_kernel=0` 校验缺失，采样旁路拿内核 IP（KASLR slide 完整 2 MiB 值） | 本树未修、`perf_event_paranoid=-1` 使 paranoid 门形同虚设，bypass 静态成立；但对 43499 链不必要（链内所需泄漏均为 P0 直映射别名，与 slide 无关） | 可达性实测（`perf_event_open` OK）；利用未上机 | ◐ **挂起**（可选旁路泄漏，低优先级） | 本地评估（未公开全文） |
+| 8 | CVE-2026-98937 | perf `exclude_kernel=1 + exclude_callchain_kernel=0` 校验缺失，采样旁路拿内核 IP（KASLR slide 完整 2 MiB 值） | 本树未修（`kernel/events/core.c:12298-12302`，修复 `a4b016d0a290` 仅 6.12.113/6.18.56/7.2.10，6.1 无回补记录）、`perf_event_paranoid=-1` 使 paranoid 门形同虚设，bypass 静态成立；2026-12-26 复核：产出仅 KASLR slide（2 MiB 粒度），无写原语；对 43499 链不必要，但可作通用 slide oracle 与 143466 链的 slide 来源 | 可达性实测（`perf_event_open` OK、`mmap` OK）；利用未上机 | ✅ **可用（仅信息泄漏）**：MagicRoot `targets.conf` 需补 g5859 行 | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
 | 9 | CVE-2026-99233 | tracefs 合成事件字段更新时 `event_call` 身份未校验 → 引用计数错乱 | 本树含缺陷（< 6.1.191）；但利用全程需写 tracefs，本机 tracefs 全 `EACCES`（SELinux，非 DAC） | 可达性实测（tracefs 全拒）；利用未上机 | ✖ **不可用**（环境死） | 本地评估（未公开全文） |
-| 10 | CVE-2026-53361 | AF_UNIX 异步 GC `unix_gc` 忘置 `gc_in_progress` 致 GC 重入 | **缺陷不在本树**：本机是旧同步 GC（无 `unix_schedule_gc/__unix_gc`），版本 6.1.99 也低于官方受影响区间下限 6.1.141 | 未上机（无必要） | ✖ **不适用**（漏洞不存在） | 本地评估（未公开全文） |
+| 10 | CVE-2026-53361 | AF_UNIX 异步 GC `unix_gc` 忘置 `gc_in_progress` 致 GC 重入 | **缺陷不在本树**：官方受影响区间 6.1.141–6.1.183（修复 6.1.183），本机 6.1.99 低于下限；本机是旧同步 GC（`net/unix/garbage.c:189-222`，无 `unix_schedule_gc/__unix_gc/unix_add_edges`） | 未上机（无必要） | ✖ **不适用**（漏洞不存在） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
 | 11 | CVE-2025-40271 | `proc_readdir_de` 的 `rb_erase` 后未 `RB_CLEAR_NODE`，悬垂读 | 本树源码确认未修；但 shell 域找不到无特权 `remove_proc_entry` 触发路径（`/proc/<pid>` 为动态 dentry，不走该 rbtree） | 未上机（触发路径分析） | ◐ **挂起**（代码在、触发不在） | 本地评估（未公开全文） |
+
+## 2b. 2026-12-26 静态评估批次（未上机，13 个 CVE）
+
+> 全部为纯静态评估（官方 cveawg + 公开仓源码/docs/profile + 本机厂商源码/config/`Image` BTF/反汇编 + shell 可达性），**未在真机执行对应利用**；详细判据见 [docs/08](08-candidate-surfaces-20261115.md) 的「2026-12-26 候选 CVE 批次」「仓库对照/扫描」「后续方向九项深核」三节。判定沿用三层：`✅ 可用/可推进`、`◐ 缺陷在但环境封死或需大改`、`✖ 不可用/不适用`。
+
+### 2b.1 六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）
+
+| # | CVE | 机理一句话 | 本机适用性结论 | 上机 | 最终状态 | 来源 |
+|---|---|---|---|---|---|---|
+| 22 | CVE-2026-43284 | DirtyFrag：xfrm ESP 原地解密写页缓存（`MSG_SPLICE_PAGES` 页缓存页进 skb frag） | 消费端在（`esp4.c:908-919` 无 shared-frag 检查），但**触发端不存在**：6.1 `__ip_append_data`（`ip_output.c:1236-1269`）无 `MSG_SPLICE_PAGES` 分支、永远复制；`skb_splice_from_iter`/`splice_to_socket` 符号 0 个；`USER_NS=n`、`AF_RXRPC=n`；V4bel issue #23 与 DFRoot FAQ 均证「6.1 偶然缓解」 | 未上机（静态） | ✖ **不可用** | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 23 | CVE-2026-97935 | tracing 命名 hist trigger 先注册后校时钟 → 失败路径不摘链 → `named_triggers` UAF | 缺陷在树且已编入（`trace_events_hist.c:6264-6277`，修复不在树）；但入口需写 tracefs hist trigger，本机 shell 全 EACCES（SELinux `debugfs_tracing_debug`） | 未上机（静态 + 既有 tracefs 可达性实测） | ◐ **缺陷在、环境封死**（ExtractKit 可离线标定 g5859 档留作 Permissive 窗口） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 24 | CVE-2026-99235 | tracing hist `field_var_hist` 存兼容 hist 的 `hist_data` 而非 event_file → 删除顺序致 UAF → 8 B 写 | 缺陷在树且已编入（`trace_events_hist.c:3033`/`5991`，无 `event_file` 字段）；入口需写 tracefs hist trigger，本机全 EACCES | 未上机（静态 + 既有 tracefs 可达性实测） | ◐ **缺陷在、环境封死**（可 forge g5859 档但不可从 shell 起步） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 25 | CVE-2026-145930 | DirtyWrap：kTLS `tls_clone_plaintext_msg` 复用 `sg.curr` 游标 → 绕环写被 splice 的页缓存 | 源码是漏洞形态（`tls_sw.c:320-342`），但 **`CONFIG_TLS is not set`**（config:1146），`tls_sw_sendmsg`/`tls_init`/`tls_setsockopt` 等符号 0 个，无 `tls.ko` | 未上机（静态） | ✖ **不可用**（内核里没有 kTLS） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+
+（CVE-2026-53361 见 #10，CVE-2026-98937 见 #8，均已按 2026-12-26 复核更新。）
+
+### 2b.2 后续方向九项（AwesomeHyper 新仓深核：143466 / 99490 / 90329 / 80770 / 99163 / 99489 / 64366 / 80775 / 80521）
+
+| # | CVE | 机理一句话 | 本机适用性结论 | 上机 | 最终状态 | 来源 |
+|---|---|---|---|---|---|---|
+| 26 | CVE-2026-143466 | `IPV6_ADDRFORM` 转换后 stale `pinet6` → 跨缓存重占 → `pt_regs` 伪造 `sk_buff` → `sock_ofree` 任意 32 位减 | **P0 首选新链**：官方 `< 6.1.194`；`ipv6_sockglue.c:430-517` 转换链逐行吻合（不改 `sk_destruct`/`pinet6`）；子套接字继承 `pinet6 = parent+0x940`；`sock_ofree`（`0xffffffc0085e4248`）kCFI hash `0x50ad483a` 匹配、`sk_omem_alloc=+0x148`；`TCPv6` 槽距 2520 下 13 槽余数全在 `kmalloc-2k` 可控区；主原型 `cred_chain_final.c` **零 tracefs**（perf 98937 slide + `REGS_INTR` `&pt_regs` + `getuid` cred） | 未上机（静态；待 `addrform_probe`/`perf_*` 只读验证包） | ◐ **可推进（P0 首选，唯一建议立项的新 root 链）** | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 27 | CVE-2026-99490 | Wacom `wacom_bamboo_pad_pen_event` 无 RCU 读 `wacom->shared->pen`，移除侧释放/置空竞争 | 缺陷在树（`wacom_wac.c:3220-3244`，官方 `< 6.1.193`）；仓内自带 6.1.157 HONOR 适配（`layout=61`，真机 shell 拿到 uid=0）；本机 BTF 大部一致但 `wacom.hdev=0x3d0`（g01d7 是 `0x3d8`）；引擎寻址中枢是 tracefs `kmem` → shell 被拒 | 未上机（静态） | ◐ **缺陷在树 + 有 6.1 底子，shell 被 tracefs 封死，需重写寻址层**（P2 备选） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 28 | CVE-2026-90329 | hid-nintendo 失败探测缺 `hid_device_io_stop` → `hidraw_disconnect` 释放 `hidraw` 但 `hid->hidraw` 悬垂 → `hidraw_report_event` `wake_up(&dev->wait)` UAF | 窗口在 6.1.99 源码成立（`hid-nintendo.c:2254/2266/2268/2306-2309`、`hid-core.c:2312/2263-2273`、`hidraw.c:324-347/517-543`，官方 `< 6.1.188`）；`uhid->running` 不清、`claimed` 在 `:2272` 前仍置位；但公开链 slide/`H`/`memstart_pfn`/页 `P` PFN/cred 五处全走 tracefs，且伪造链表终止必须嵌入 `H` 地址 | 未上机（静态） | ◐ **窗口在树，公开链 tracefs 依赖深入骨髓，非机械移植**（P3） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 29 | CVE-2026-80770 | hid-nintendo `nintendo_hid_probe` 失败路径缺 `hid_device_io_stop` → `joycon_ctlr` devres UAF（公开 harness） | **上游缺陷在树**（`< 6.1.187`），但公开 harness 的窗口是 6.18 专有顺序（先 `devres_release_group` 释放 `ctlr`、后 `hid_close_report` 拉长、最后清 `driver`）；本机 6.1.99 `hid_device_probe` 先 `hid_close_report` 再 `hdev->driver=NULL`，`devres_release_all` 在其后 → `hid_input_report` 被 `!hid->driver` 挡死；公开链还需 tracefs `kmem:kfree` watcher | 未上机（静态） | ◐ 上游缺陷在树 / ✖ **公开链原语在 6.1 不成立且需 tracefs**（P4，不作独立链） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 30 | CVE-2026-99163 | tracefs hist 合成 stacktrace 字段类型混淆 → 8 字节标量被当指针解引用读 NUL 结尾字符串 | 缺陷在树（官方 `6.1.43 ≤ v < 6.1.191`，`check_synth_field` 与修复前镜像逐字一致）；入口需写 `synthetic_events`/trigger 并读 trace ring → 本机全 EACCES；只读、遇坏页在 `PANIC_ON_OOPS=1` 下重启 | 未上机（静态） | ◐ **缺陷在树、环境封死**（只读字符串 oracle，同 99233 判；仅 Permissive 窗口可选工具） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 31 | CVE-2026-99489 | Wacom `wacom_hdev_data->dev` 从不清理 → `wacom_get_hdev_data`/`wacom_are_sibling` 悬垂读 → 侧信道只读 oracle | 缺陷在树（`< 6.1.193`；`wacom_sys.c:849-867` 只清 `touch/pen`、不摘链表、不清 `data->dev`）；本机 BTF 有效偏移 `sibling->dev.driver_data=0x1978`、`device_type=wacom+0x2e0`；但公开 harness `trace::enable_kmem()` 失败直接退出，靠 tracefs 找重占槽真实地址编伪造指针图；只读且慢 | 未上机（静态） | ◐ **缺陷在树、公开 oracle 硬依赖 tracefs**（P4，替代价值低） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 32 | CVE-2026-64366 | Wacom `wacom_wac_queue_insert` kfifo 越界写 | **代码层证伪**：官方 `< 6.15` unaffected（引入 `5e013ad2` 在 6.15）；本机同名函数存在，但 `kfifo_alloc(...,361)` → 容量 512 B，`wacom_raw_event` 先丢弃 `size > 361`，`kfifo_avail < size` 时 `kfifo_len ≥ 151 > 0` → 空 fifo `kfifo_skip` 不可达、`kfifo_in` 不溢出 | 未上机（无需） | ✖ **不适用**（官方非受影响 + 源码反证） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 33 | CVE-2026-80775 | futex 私有 hash（`phash`）初始引用计数竞态 | **代码不在本树**：6.17+ 新代码；本机 `kernel/futex/core.c:121` 是全局 `futex_queues`，无 `futex_hash_allocate`/`phash`；cveawg 6.1 分支无 affected 区间 | 未上机（无需） | ✖ **不适用**（漏洞代码不存在） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 34 | CVE-2026-80521 | AF_UNIX SCC GC 竞态（与 53361 同族） | **版本与源码双重不符**：官方 6.1 区间 `6.1.141 ≤ v < 6.1.189`，本机 `6.1.99` 低于下限；`net/unix/garbage.c` 为旧同步 GC（无 `unix_add_edges`/`scc_entry`） | 未上机（无需） | ✖ **不适用**（版本低于下限 + 实现不存在） | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
 
 ## 3. 候选攻击面批次（docs/06 / docs/08）
 
@@ -74,14 +104,16 @@
 
 | 统计项 | 数 |
 |---|---|
-| 主表条目（CVE + 攻击面） | 21（其中独立 CVE 15 个） |
+| 主表条目（CVE + 攻击面） | 34（其中独立 CVE 28 个：原 15 + 2026-12-26 静态批次 13） |
 | ✅ 已利用成功 | 3 条主线：99491（临时 root，98499 为链内组件）、98260（无 root → uid=0 + KernelSU，2026-12-20）、43499（任意写 + KASLR 泄漏，2026-12-20，需 root 前置） |
-| ✖ 判不可用/排除/结案 | 14 条 |
-| ◐ 挂起 / 随 98260 成立 | 3 条（98937、40271、64560） |
+| ✅ 可用（仅信息泄漏，未上机） | 1 条：98937（perf callchain bypass → 2 MiB KASLR slide，只读） |
+| ◐ 可推进（P0 新链候选，未上机） | 1 条：143466（`IPV6_ADDRFORM` stale `pinet6` → `sock_ofree` 任意 32 位减） |
+| ◐ 缺陷在树但环境封死 / 仅备选（未上机） | 9 条（64560、40271、97935、99235、99490、90329、80770、99163、99489） |
+| ✖ 判不可用 / 排除 / 不适用 | 19 条（原 14 条 + 新增 43284、145930、64366、80775、80521） |
 | ○ 观察面（无可定位缺陷） | 2 条（binder、uhid/uinput） |
 | 环境快速淘汰批次 | 12 面 |
 
-**读法**：截至 2026-12-26，本机走通的三条主线是 99491（临时 root + 修改版 Magisk）、98260（无 root → uid=0，MagicRoot 起 KernelSU）、43499（需 root 前置的任意写 + KASLR 泄漏）；其余每条「为什么不行」都有实测或指令级证据——53361 是漏洞根本不在，98432/38349 是窗口不可命中，43503/99233 是权限/SELinux 封死。换设备或放宽环境时，此矩阵即为重启优先级清单。
+**读法**：截至 2026-12-26，本机走通的三条主线是 99491（临时 root + 修改版 Magisk）、98260（无 root → uid=0，MagicRoot 起 KernelSU）、43499（需 root 前置的任意写 + KASLR 泄漏）；其余每条「为什么不行」都有实测或指令级证据——53361 是漏洞根本不在，98432/38349 是窗口不可命中，43503/99233 是权限/SELinux 封死。2026-12-26 静态批次（未上机）新增：**98937 确认 shell 可达（仅 KASLR slide）**；**143466 记为 P0 新链候选**（纯 socket、不依赖 tracefs，待只读验证包）；99490/90329 窗口在树但公开链依赖 tracefs；97935/99235/99163 被 tracefs 封死；80770 公开链窗口在 6.1 不成立；43284/145930/53361/64366/80775/80521 不可用或不适用。换设备或放宽环境时，此矩阵即为重启优先级清单。
 
 ## 7. 说明与边界
 

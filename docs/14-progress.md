@@ -4,6 +4,7 @@
 > 每条的判据与实验细节见对应 docs 页。**2026-12-26 整理**：原 docs/16（2026-12-19 拿到临时 root 后逐条复测）已并入文末；
 > 原 docs/11、12 并入 [docs/09](09-99491-temp-root-magisk.md)；原 docs/17–22 并入 [docs/03](03-43499-carrier.md)；
 > 原 docs/23–26 并入 [docs/02](02-98260-64560.md)。
+> **2026-12-26 静态评估**：六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）与后续方向九项（AwesomeHyper 新仓）已完成纯静态深核，结论并入 [docs/08](08-candidate-surfaces-20261115.md) 与 [docs/10](10-tested-vuln-matrix.md) §2b；本机 **98937 确认 shell 可达（仅 KASLR slide）**，**143466 记为 P0 新链候选（未上机）**，详见文末「2026-12-26 静态评估与后续方向」节。
 
 ## 1. 一句话现状
 
@@ -22,6 +23,9 @@
 | CVE-2026-43499（futex PI 栈上假 waiter） | ✅ 已跑通（需 root 前置） | 2026-12-20 终局：伪 waiter 盖章 → 已知页假 lock → `rt_mutex_adjust_prio_chain` → `rb_erase` 写 `&random_table[4].data` → `boot_id` 泄漏 `nfulnl_logger` → 解出 `_text`；无 root 纯 adb shell 走不通 | [docs/03](03-43499-carrier.md)、[docs/04](04-excluded-hypotheses.md) |
 | KernelSU / LKM late-load | ✅ 已走通（MagicRoot 1.0.5） | 98260 写原语清 `sig_enforce` → `ko_slide_patch` 打本 boot slide → `insmod ksm-g5859.ko`（精简复刻模块，su_compat/kernel_umount NOT_SUPPORTED）→ su overlay；`sig_enforce` 目前 N 未还原 | [docs/02 §2026-12-20（四）](02-98260-64560.md) |
 | AVB / FEC 改 system | ❌ 不可行 | 内核 `CONFIG_DM_VERITY_FEC=y` 但运行时**无任何 `*-fec` dm 设备**；vbmeta 为 23 条 chain 的重链式结构；另有厂商私有 `patch_hn-verity` | [docs/13](13-avb-fec-feasibility.md) |
+| CVE-2026-98937（perf callchain 权限绕过） | ✅ 可用（仅信息泄漏，未上机） | `exclude_kernel=1` + `exclude_callchain_kernel=0` 缺陷在树（`core.c:12298-12302`）、`perf_event_paranoid=-1`；产出 2 MiB 粒度 KASLR slide；MagicRoot `targets.conf` 需补 g5859 行 | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| CVE-2026-143466（`IPV6_ADDRFORM` stale `pinet6`） | ◐ 可推进（P0 新链候选，未上机） | 6.1.99 根因/转换链逐行吻合；纯 socket 入口、不依赖 tracefs；`sock_ofree` kCFI hash `0x50ad483a` 与 13 槽余数已在本机 `Image`/BTF 核实；待 `addrform_probe` + `perf_slide_probe`/`perf_regs_probe` 只读验证包 | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
+| 2026-12-26 静态评估批次（六 CVE + 后续方向九项） | 已评估（未上机） | 除 98937 可用、143466 可推进外：97935/99235/99163/99490/90329/99489 缺陷在树但 tracefs 封死或需大改；80770 公开链窗口在 6.1 不成立；43284/145930/53361/64366/80775/80521 不可用或不适用 | [docs/10 §2b](10-tested-vuln-matrix.md) |
 
 ## 3. 时间线
 
@@ -36,6 +40,7 @@
 | 2026-12-19 | 临时 root 下重开各线：43499 三项前提证实；KernelSU 从“会冻结”改判为“签名强制硬死”；UAR（CVE-2026-143204）判死（docs/15、文末 2026-12-19 节） |
 | 2026-12-19 ~ 12-20 | 43499 消费端取证（kp8–kp11）→ 已知内核页假 lock → 终局：任意写 + `boot_id` 泄漏 KASLR 成功（docs/03 后半） |
 | 2026-12-20 | 98260 无 root 可行性确认（Hyperbreak 12-15 残留日志）；13:20 adb shell 复现 `uid=0(root)`；下午 MagicRoot.apk v1.0.5 用 98260 + `g264-cga` 起 KernelSU（docs/02 后半） |
+| 2026-12-26 | 纯静态评估（未连 USB）：六 CVE 候选批次（98937 确认 shell 可达，43284/53361/145930 判死，97935/99235 被 tracefs 封死）；ExtractKit 9.770 / 上游 / woshigenm / AwesomeHyper 仓库扫描；后续方向九项深核 → **143466 记为 P0 新链候选**（docs/08 2026-12-26 三节、docs/10 §2b） |
 
 ## 4. 当前使用流程（每次开机）
 
@@ -66,6 +71,7 @@ B. 98260 + KernelSU 路线（MagicRoot.apk v1.0.5，per-boot）
 1. 为 LSPosed 注入卡死补一份线程栈证据（需在黑屏期间抓 `lspd` 状态，考虑用 magisk 服务拉起脱离 adbd 的采样进程）。
 2. 摸清 HONOR 私有 `patch_hn-verity` 与 `*-verity` dm 设备的关系，作为 AVB 线的前置知识储备（只读）。
 3. 98260 + KernelSU 路线：让 `sig_enforce` 在链结束时稳定还原为 Y；评估完整版 KernelSU 模块（或补齐 sucompat/kernel_umount）的可行性。
+4. **CVE-2026-143466 只读验证包（P0，待连 USB）**：`addrform_probe`（先子后父安全顺序）→ `/proc/slabinfo` `TCPv6` 步长与 `/proc/vmstat` 基线 → `perf_slide_probe`（98937 bypass）与 `perf_regs_probe`（`PERF_SAMPLE_REGS_INTR`，`x18 - 0xffffffc00a09d140 == slide` 自校验、`x19` 稳定内核栈地址）；三项全过后再做 `selinux_state.enforcing` 单发可逆减法。详见 [docs/08](08-candidate-surfaces-20261115.md) 2026-12-26 九项深核。
 
 
 ---
@@ -282,3 +288,42 @@ echo 1 > /sys/kernel/tracing/events/kprobes/enable           → OK，并实际�
 | 构建 | `python v1/build_v1.py` → `v1/preload.so` 180400 B，sha256 `db0b75b2091bb75a0ab895ef16a89fe4967b854fad4cdc36ad325ac33008c8db`，ELF64 AArch64 ET_DYN |
 | 设备产物 | `ksu-now.ko`（ko_slide_patch 后）、`kp_adjpi.sh` / `kp2.sh`（kprobe 观测）、`run_poison.sh` |
 | 复现命令 | `LD_PRELOAD=/data/local/tmp/p2.so SLIDE_POISON_LOCK=0xffff70000000dead /system/bin/id` |
+
+---
+
+## 2026-12-26 静态评估与后续方向（纯静态，未上机）
+
+> 本轮不连 USB、不上机；方法：官方 cveawg 记录 → 公开仓源码/docs/profile → 本机厂商源码（`AMP-AN00_Code_Opensource.tar.gz` 抽取件）+ `kernel_config_extracted` + `kallsyms` + 原始 BTF（`btf_exact.py`）+ `Image` 反汇编/kCFI 核验 → shell（uid 2000 / `u:r:shell:s0` / Enforcing）可达性。详细判据并入 [docs/08](08-candidate-surfaces-20261115.md) 的 2026-12-26 三节，矩阵并入 [docs/10](10-tested-vuln-matrix.md) §2b。
+
+### 1. 六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）
+
+- **唯一 shell 可达项：CVE-2026-98937**（`perf/core` 对 `exclude_callchain_kernel=0` 漏校验，`core.c:12298-12302` 修复不在树；`perf_event_paranoid=-1`）→ ✅ 可用，仅 2 MiB 粒度 KASLR slide，无写原语；可作通用 slide oracle（MagicRoot `kaslr-98937/targets.conf` 需补 g5859 行：`6.1.99-android14-11-g5859fbdbad8c 0xffffffc008010000 0xffffffc0090b0000 0xffffffc008000000 0xffffffc0081003c4 0xffffffc00a6d89d0`）。
+- **缺陷在树、tracefs 封死**：97935（命名 hist trigger 先注册后校时钟）、99235（`field_var_hist` UAF）→ ◐ 仅复测，不移植；ExtractKit 9.770 可离线标定/forge g5859 档，留作 Permissive 窗口研究。
+- **判死/不适用**：43284 DirtyFrag（6.1 `__ip_append_data` 无 `MSG_SPLICE_PAGES` 分支 + `USER_NS=n`）、53361（旧同步 GC，6.1.99 不在 6.1.141–6.1.183）、145930 DirtyWrap（`CONFIG_TLS is not set`）。
+
+### 2. 后续方向九项（AwesomeHyper 新仓深核）
+
+| CVE | 判定 | 一句话 |
+|---|---|---|
+| **143466**（`IPV6_ADDRFORM` stale `pinet6`） | ✅ **可推进 / P0 首选** | 6.1.99 根因/转换链逐行吻合；纯 socket 入口、不依赖 `/dev/uhid` 与 tracefs；`cred_chain_final.c` 零 tracefs（perf 98937 + `REGS_INTR` + `getuid` cred）；`sock_ofree` kCFI hash `0x50ad483a`、`sk_omem_alloc=+0x148`、`TCPv6` 槽距 2520 下 13 槽余数全在 `kmalloc-2k` 可控区（本机 BTF/反汇编核实） |
+| 99490（Wacom `shared->pen` UAF） | ◐ P2 备选 | 缺陷在树（`< 6.1.193`）；仓内自带 6.1.157 HONOR 适配（`layout=61`），本机 BTF 大部一致但 `wacom.hdev=0x3d0`；引擎寻址中枢是 tracefs `kmem` → shell 被拒，需重写寻址层 |
+| 90329（hid-nintendo 失败探测 `hidraw` UAF） | ◐ P3 备选 | 窗口在 6.1.99 源码成立（`< 6.1.188`）；但公开链 slide/`H`/`memstart_pfn`/页 `P` PFN/cred 五处全走 tracefs，且伪造链表终止必须嵌入 `H` 地址，非机械移植 |
+| 80770（hid-nintendo `joycon_ctlr` UAF） | ◐ 上游在树 / ✖ 公开链不成立 | 公开链依赖 6.18 专有顺序（先 `devres_release_group` 释放 `ctlr`、后 `hid_close_report`）；本机 6.1 `hid_device_probe` 先 `hid_close_report` 再清 `driver`、`devres_release_all` 在其后 → 窗口不存在；还需 tracefs `kmem:kfree` watcher |
+| 99163（tracefs synth stack 字段） | ◐ 环境封死 / P4 | 缺陷在树（`6.1.43 ≤ v < 6.1.191`）；只读字符串 oracle，全程需 tracefs 写/读 → 全 EACCES |
+| 99489（Wacom `data->dev` 悬垂读） | ◐ 环境封死 / P4 | 缺陷在树（`< 6.1.193`）；本机 `sibling->dev.driver_data=0x1978`、`device_type=wacom+0x2e0`；公开 oracle 靠 tracefs 找重占槽地址，只读且慢 |
+| 64366（Wacom kfifo OOB） | ✖ 不适用 | 官方 `< 6.15` unaffected；本机 `kfifo_alloc(...,361)` 容量 512 B、`wacom_raw_event` 丢弃 `size>361` → 空 fifo `kfifo_skip` 不可达（源码反证） |
+| 80775（futex 私有 hash） | ✖ 不适用 | 6.17+ 新代码不在树；本机全局 `futex_queues`，无 `futex_hash_allocate`/`phash` |
+| 80521（AF_UNIX SCC GC） | ✖ 不适用 | 官方 6.1 区间 `6.1.141 ≤ v < 6.1.189`，本机 6.1.99 低于下限；旧同步 GC |
+
+### 3. 下一步（连 USB 后，P0 143466 的只读验证包）
+
+1. `addrform_probe`（保留先 `close(child)` 后 `close(conv)` 的安全顺序）→ 预期 `ADDRFORM_PROBE_OK`；**不要先跑 `stale_close_probe.c`**（先释放父再关子，`PANIC_ON_OOPS=1` 下有残余 panic 风险）。
+2. 采集 `/proc/slabinfo` 的 `TCPv6`/`TCP`/`kmalloc-2k` 行（`objsize`/`objperslab`/`pagesperslab`）与 `/proc/vmstat` 的 `nr_slab_unreclaimable` 基线，复核 `S=2520` 与 13 槽余数表。
+3. `perf_slide_probe`（98937 bypass 算唯一 slide）→ `perf_regs_probe`（`PERF_SAMPLE_REGS_INTR`：`x18 - 0xffffffc00a09d140 == slide` 且 `x19` 为稳定内核栈地址）——**关键生死判据**；不通过则暂停 143466 原语移植，转 99490/90329 评估。
+4. 三项全过后再移植 `cred_chain_final.c`（本机 g5859 常量），先 `selinux_state.enforcing` 单发 `delta=1` 可逆验证，再走 16 步自身 `cred` 减法；收尾用本地 ExtractKit `ek-loader` + 匹配本机 6.1.99-g5859 的 LKO（绝不用参考仓捆绑的 6.12/6.18 LKO）。
+
+### 4. 仓库对照要点（ExtractKit 9.770 / woshigenm / AwesomeHyper）
+
+- ExtractKit 9.770 现役六链（53361、99235、99491、143204、98260、97935）**没有 43284/98937/145930**，也没有任何 6.1.99-g5859 档；对六 CVE 的可达性结论无改变。
+- 可迁移增量：① `calibrate-98260.py` 已在本机 Image+kallsyms 产出 `ek98260-g5859fbdbad8c.profile`（17 键，`static_timer_site=0xffffffc0083897c0`、`selinux_state=0xffffffc00a6d89d0`、`off_task_cred=0x838` 等，与 `ConfigGen.kt` 遗留 g5859 值一致）；② `ek-loader`/`ek-extractko`/`ksu_stage.sh`/`ek_finalize.sh` 后提权装载/收尾流水线 + 已生成的本机全符号表 `ek-g5859fbdbad8c.ksyms`（102,266 符号）；③ `linux_kernel_index.tsv` 含 AMP-AN00 官方 OTA 行（9.0.0.189=664193/8963745685 等）。
+- `woshigenm` / `AwesomeHyper` 其余仓库无 6.1.99 档；`MagicRoot` v1.0.6 的 `targets.conf` 仍无 g5859 行需自补；`woshigenm/OTA-payload-extract` 可用于从官方 OTA 抽 boot.img。

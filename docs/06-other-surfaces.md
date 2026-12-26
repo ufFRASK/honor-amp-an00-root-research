@@ -17,3 +17,17 @@
 
 - 上述面的完整报告保存在本地（未公开），本仓库只保留结论与方法，避免直接可用的利用步骤。
 - 若后续要重开任一方向，优先次序：eventpoll（需要窗口放大）→ kgsl（需要可触发上下文）→ perf（需要降 paranoid）。
+
+## 2026-12-26 补充（候选 CVE 批次与后续方向静态评估）
+
+> 来源：[docs/08](08-candidate-surfaces-20261115.md) 的 2026-12-26 三节与 [docs/10](10-tested-vuln-matrix.md) §2b。以下为纯静态（未上机）复核结论，用于修正本页 2026-11 时的旧判断。
+
+| 面 | 2026-12-26 状态 | 依据 |
+|---|---|---|
+| **perf**（`perf_event_open` / paranoid） | 旧判断「需要降 paranoid」已过时：`perf_event_paranoid=-1`，`perf_event_open`/`mmap` 实测 OK；**CVE-2026-98937**（`exclude_kernel=1` + `exclude_callchain_kernel=0` 校验缺失）缺陷在树 → ✅ **可用（仅 KASLR slide，2 MiB 粒度，只读）**，是 2026-12-26 批次唯一 shell 可达项；perf ring mmap 竞态（89791/23248）仍为 B（`atomic_t` 语义无 UAF） | `kernel/events/core.c:12298-12302` 修复不在树；MagicRoot `kaslr-98937` 需补 `targets.conf` g5859 行 |
+| **tracing hist / synthetic**（97935 / 99235 / 99163） | 缺陷均在树且已编入（`CONFIG_HIST_TRIGGERS=y`、`CONFIG_FTRACE=y`），但入口全部需要写 tracefs（`events/.../trigger`、`synthetic_events`）并读 trace ring；本机 shell 在 `debugfs_tracing_debug` 标签上被 SELinux Enforcing 全拒（[docs/01](01-baseline.md)）→ ◐ **环境封死**，与 99233 同判；ExtractKit 9.770 可离线标定/forge g5859 档，仅留作 Permissive 窗口研究 | `trace_events_hist.c:6264-6277`（97935）、`:3033/:5991`（99235）、`:3822-3852`（99163） |
+| **Wacom / hid-nintendo 新仓**（99490 / 90329 / 80770 / 99489） | 99490（`shared->pen` UAF）与 90329（失败探测 `hidraw` UAF）窗口在 6.1.99 源码成立，但公开 Rust 引擎的 `src/trace.rs` 是 tracefs `kmem` 分配跟踪器（写 `rss_stat/trigger`、读 `trace_pipe_raw` 拿堆地址/slide/cred），本机全 EACCES；80770 的公开 `joycon_ctlr` 窗口在 6.1 释放顺序下不存在（`hid_device_probe` 先 `hid_close_report` 再清 `driver`，`devres_release_all` 在其后）；99489 为只读 oracle 且靠 tracefs 定位重占对象 | [docs/08 2026-12-26 后续方向九项深核](08-candidate-surfaces-20261115.md) |
+| **xfrm ESP / kTLS / AF_UNIX GC / futex hash / Wacom kfifo**（43284 / 145930 / 53361 / 80521 / 80775 / 64366） | 43284 DirtyFrag：6.1 `__ip_append_data` 无 `MSG_SPLICE_PAGES` 分支（触发端不存在）；145930 DirtyWrap：`CONFIG_TLS is not set`；53361/80521：旧同步 GC 且 6.1.99 低于官方区间下限；80775：6.17+ 私有 futex hash 不在树；64366：官方 `< 6.15` unaffected，本机 kfifo 容量 512 B 且 `size ≤ 361` → 空 fifo `kfifo_skip` 不可达 → 全部 **✖ 不可用/不适用** | [docs/08 2026-12-26 候选 CVE 批次](08-candidate-surfaces-20261115.md) |
+| **P0 新链候选：CVE-2026-143466** | 纯 socket `IPV6_ADDRFORM` stale `pinet6` → 跨缓存重占 → `pt_regs` 伪造 `sk_buff` → `sock_ofree` 任意 32 位减；6.1.99 源码逐行吻合，**不需要 `/dev/uhid`、不需要 tracefs**（perf 98937 + `PERF_SAMPLE_REGS_INTR`），与 99491 是完全独立的第二条 clean-boot shell root 通道；尚未上机，先跑只读验证包 | [docs/08 2026-12-26 143466](08-candidate-surfaces-20261115.md) |
+
+- 旧判断「perf 需要降 paranoid」与「tracefs 只读」的表述以本节为准：perf 已可用（paranoid=-1），tracefs 读也 EACCES（`trace_pipe`/`trace_pipe_raw`）。
