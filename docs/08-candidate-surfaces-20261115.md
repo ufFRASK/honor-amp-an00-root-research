@@ -443,3 +443,25 @@
    - 三项全过后用本机 g5859 常量改写 `cred_chain_final.c`，先 `selinux_state.enforcing` 单发可逆减法验证，再走 16 步自身 `cred` 减法拿完整 root；收尾用本地 `ek-loader` + 本机匹配 LKO。
 2. **备选梯队（仅当 `PERF_SAMPLE_REGS_INTR` 拿不到内核寄存器时考虑）**：99490（P2，有 6.1.157 HONOR 引擎、BTF 大部一致但 `wacom.hdev=0x3d0` 需改、寻址层重写）；90329（P3，窗口源码成立、`tags+0x40` 与 `selinux_state` 字节布局可用、本机伪造 `hctx` 偏移已给出，但 `H`/`P` 精确地址无 tracefs 来源，clean-shell 化最难）。
 3. **明确不作为起步链投入**：80770（公开 `joycon_ctlr` 窗口在 6.1 释放顺序下不存在 + tracefs kworker watcher）、99489（只读且靠 tracefs 找重占对象指针）、99163（tracefs 全封的只读字符串 oracle，与 99233 同判，仅 Permissive 窗口可选工具）；64366、80775、80521 代码层面不适用，永久排除。
+
+---
+
+## 2026-12-27 实测回填（后续方向九项 + 候选批次全部出决定性结果）
+
+> 2026-12-26 深夜 ~ 12-27 凌晨真机上机（无人值守，网络 adb），把上面九项深核 + 六 CVE 候选批次逐条测到结论。完整过程、证据与产物清单见 [docs/14](14-progress.md) 文末「2026-12-26 深夜 ~ 12-27 凌晨 真机实测」节，矩阵见 [docs/10](10-tested-vuln-matrix.md) 各行的「2026-12-27 实测更新」。本节的静态判据保留原样（用于对照），最终状态以本节为准：
+
+| CVE | 12-26 静态判定 | 12-27 真机最终状态 | 关键实测条件 |
+|---|---|---|---|
+| **143466** | ✅ P0 可推进 | ✅ **已利用成功**：uid=2000 → `uid=0`、full CapEff、`ALL_OK` + `PARKED`；`ROOT_CMD` 写 proof | 本机 g5859 移植版 `cred_chain_g5859`（K=480 S=4060）；**必须 `VMTRIG=1`**（首跑无 VMTRIG 在喷插座阶段 panic 重启）；跑在 99491 已打开的 Permissive 窗口（`ALREADY_PERMISSIVE`；perf `REGS_INTR` 需 `exclude_kernel=0`，Enforcing 下被 SELinux 拒） |
+| **99490** | ◐ P2 备选（tracefs 封死） | ✅ **已利用成功**：四阶段全过（canary → `P3_SELINUX` → `P3_ZERO` → `P3_CRED`），`ROOT_UID=0`、CapInh/Prm/Eff full、`FINALIZER_DONE` | 本机 BTF 适配（`wacom.hdev` 等）后按 6.1 引擎跑；寻址靠 tracefs，需 Permissive 窗口；`sig_enforce=N` 仅本 boot（重启恢复 Y） |
+| **90329** | ◐ P3 备选（tracefs 依赖深） | ✅ **已利用成功**：boot #4 第 3 次尝试 `CRED-RACE-HIT`，`uid=0`、CapPrm/CapEff full、`ENFORCE=0`、无 kernel Oops | 6.1.99 适配版（profile 6199、cred-only）以 uid=2000、**起始 enforce=1、CapEff=0** 跑通：`blk_mq_dispatch_wake` 伪造的三个 hctx 等待队列原子减 `cred->cap_effective` lo/hi 与 `selinux_state.enforcing` → 自包含 SELinux 窗口；需 root 辅助经 `run_as_shell` 把子进程 `RLIMIT_NOFILE` 32768→131072（否则 bind spray 在 ~20762 被 fd 上限截断，`H` 无法重占）+ tracefs trigger 已开启 |
+| **97935** | ◐ tracefs 封死 | ✅ **已利用成功**：uid=2000 → `uid=0`、CapEff `0x1ffffffffff`、Permissive、`FINALIZER_DONE`；引擎 `PARKED pid=14440` | 自生成 g5859 profile；6.1.99 `SPLIT_RSS_COUNTING` 下改用「helper 线程 fault 66 页 + 主线程 `MADV_DONTNEED`」writer 使每条命令恰好一条 `rss_stat(member=1, common_pid=writer)`；需 Permissive 窗口写 tracefs hist |
+| **99235** | ◐ tracefs 封死 | ✅ **已利用成功**：uid=2000 → `h2a` 翻 permissive、`h2b` 改 cred 为 `uid=0 euid=0`，exec sh 写 proof（`SLIDE=0x19ca600000`） | 需 Permissive 窗口；三发 hist（h2a/h2b/h2c）；`SIGCLEAR=skipped_no_symbol` |
+| **99163** | ◐ 环境封死（只读） | ✅ **可用（只读 kread，实测）**：`linux_banner` 运行时指针读回整串 `Linux version 6.1.99-android14-11-g5859fbdbad8c ...` | Permissive/root 下写 synthetic events + 读 trace ring；非 root 原语 |
+| **98937** | ✅ 仅信息泄漏 | ✅ **可用（只读，实测）**：shell 采样拿到 6000 条内核 IP 样本（`K ffffffdf...`），2 MiB 粒度 KASLR slide | 作为 143466 的 slide 来源；无写原语 |
+| **99489** | ◐ 环境封死（只读 oracle） | ❌ **非 root 线（归档）** | 只读 4 字节侧信道、无写/提权；公开 harness 强依赖 tracefs 定位且常量面向非 6.1.99 档；本机已有 98499/98937 泄漏，无增量价值 |
+| **80770** | ◐ 上游在树 / ✖ 公开链不成立 | ❌ **静态否定（归档）** | 6.1.99 失败路径先 `hid_close_report` 再清 `driver`、`devres_release_all` 在其后，公开链的 `joycon_ctlr` UAF 窗口不存在；root 取样复核不变 |
+| 64366 / 80775 / 80521 | ✖ 不适用 | ❌ **结论不变** | root 取样复核不变 |
+| 43284 / 145930 / 53361 | ✖ 不可用/不适用 | ❌ **结论不变** | root 取样复核不变 |
+
+**对 §9「综合排序」的回填**：143466 的「三只读验证 → 移植」流程已走完并拿到 root（P0 判定被证实）；99490 与 90329 两条备选也已各自独立跑通，成为本机第 3、4 条新 root 通道；80770/99489/99163 的定位不变（前两者归档，99163 仅只读工具）。

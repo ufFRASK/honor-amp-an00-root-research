@@ -253,3 +253,9 @@ Caffeine 管理器「激活模块」之所以能开机，是因为它没有在 L
 - 根因仍未定位到 LSPosed 源码级具体函数（阻塞点落在 dex2oat 包装器还是注入 socket 尚无直接栈证据，设备未开 pstore）。
 - 该规避方案要求每次开机执行「重启 zygote → 恢复模块」两步，属于本方案的结构性代价：Magisk 是**开机后**才起来的，无法在 boot 阶段完成注入。
 - Vector 同样受影响，不建议作为 LSPosed 的替代品。
+
+### 8. 2026-12-27 补充：作为其余链条的总入口（Permissive 窗口 + su）
+
+- 2026-12-26 深夜 ~ 12-27 凌晨真机实测中，99491 的 `exp --mode=real_cred`（无 tracefs 路线）被反复用于从 **adb shell（uid 2000、Enforcing）** 重新起步：一次 fire 同时拿到 ① 自身会话内的临时 root 与 uid=0 的 `su` 服务端（shell 域、full caps），② `selinux_state.enforcing=0`（Permissive）。
+- 这层 Permissive 窗口是 143466 / 97935 / 99235 / 99490 / 99163 等「要写 tracefs 或 `perf_event_open(exclude_kernel=0)`」链条的前置：它们在 Enforcing 下被 SELinux 拒，但在 99491 打开窗口后以 uid=2000 全部跑通；90329 则自带 enforce 1→0 窗口，仅需 99491 的 root 辅助来提升 `RLIMIT_NOFILE`。
+- 注意：su 服务端的 socket 仅在 Permissive 下对 shell 可连；重启后（Enforcing 恢复、su daemon 消失、KASLR slide 改变）需重新 fire 99491 一次，并在 root 下把 `panic_on_oops=0` 以便坏页/伪对象只 Oops 不重启。详见 [docs/14](14-progress.md) 文末「2026-12-26 深夜 ~ 12-27 凌晨 真机实测」节。

@@ -1,14 +1,15 @@
-# 进度汇报（截至 2026-12-26）
+# 进度汇报（截至 2026-12-27）
 
 > 本页集中记录各条线的完整进度与当前状态，README 顶部只保留一句摘要。
 > 每条的判据与实验细节见对应 docs 页。**2026-12-26 整理**：原 docs/16（2026-12-19 拿到临时 root 后逐条复测）已并入文末；
 > 原 docs/11、12 并入 [docs/09](09-99491-temp-root-magisk.md)；原 docs/17–22 并入 [docs/03](03-43499-carrier.md)；
 > 原 docs/23–26 并入 [docs/02](02-98260-64560.md)。
-> **2026-12-26 静态评估**：六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）与后续方向九项（AwesomeHyper 新仓）已完成纯静态深核，结论并入 [docs/08](08-candidate-surfaces-20261115.md) 与 [docs/10](10-tested-vuln-matrix.md) §2b；本机 **98937 确认 shell 可达（仅 KASLR slide）**，**143466 记为 P0 新链候选（未上机）**，详见文末「2026-12-26 静态评估与后续方向」节。
+> **2026-12-26 静态评估**：六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）与后续方向九项（AwesomeHyper 新仓）已完成纯静态深核，结论并入 [docs/08](08-candidate-surfaces-20261115.md) 与 [docs/10](10-tested-vuln-matrix.md) §2b。
+> **2026-12-27 真机实测**：2026-12-26 深夜 ~ 12-27 凌晨无人值守上机，把候选批次与后续方向九项全部测到决定性结果 —— **143466 / 97935 / 99235 / 99490 / 90329 五条新拿到 `uid=0`（full CapEff + Permissive）**；99163 只读 kread 实测通过、98937 实测采到内核 IP；99489 归档为非 root 线、80770 静态否定；其余 root 复核结论不变。详见文末「2026-12-26 深夜 ~ 12-27 凌晨 真机实测」节。
 
 ## 1. 一句话现状
 
-**99491 仍是本机唯一的「临时 root + Caffeine 修改版 Magisk」通道（su 弹窗、Zygisk-Next、LSPosed 可用）；43499 已在 2026-12-20 跑通终局（任意写 + boot_id 泄漏 KASLR，需已有 root）；98260 已能以 adb shell 无 root 直接拿到 `uid=0(root)`，并由 MagicRoot.apk v1.0.5 在 2026-12-20 走通「98260 → g264-cga 复刻模块 → KernelSU LKM live + su」；AVB/FEC 改机路线判死。**
+**本机已实测拿到 `uid=0` 的通道增至 8 条 CVE：99491（临时 root + Caffeine 修改版 Magisk，半持久）、98260（纯 adb shell 无 root → uid=0，MagicRoot 起 KernelSU，per-boot）、43499（任意写 + boot_id 泄漏 KASLR，需 root 前置），以及 2026-12-27 新跑通的 143466（纯 socket `IPV6_ADDRFORM`，P0 新链兑现）、99490（Wacom `shared->pen` UAF）、90329（hid-nintendo `hidraw` UAF，自包含 SELinux 窗口）、97935 / 99235（tracefs hist UAF）；99163（只读 kread）与 98937（2 MiB KASLR slide）为已实测只读原语；AVB/FEC 改机与 99489/80770 等归档判死。**
 
 ## 2. 各线状态
 
@@ -23,9 +24,16 @@
 | CVE-2026-43499（futex PI 栈上假 waiter） | ✅ 已跑通（需 root 前置） | 2026-12-20 终局：伪 waiter 盖章 → 已知页假 lock → `rt_mutex_adjust_prio_chain` → `rb_erase` 写 `&random_table[4].data` → `boot_id` 泄漏 `nfulnl_logger` → 解出 `_text`；无 root 纯 adb shell 走不通 | [docs/03](03-43499-carrier.md)、[docs/04](04-excluded-hypotheses.md) |
 | KernelSU / LKM late-load | ✅ 已走通（MagicRoot 1.0.5） | 98260 写原语清 `sig_enforce` → `ko_slide_patch` 打本 boot slide → `insmod ksm-g5859.ko`（精简复刻模块，su_compat/kernel_umount NOT_SUPPORTED）→ su overlay；`sig_enforce` 目前 N 未还原 | [docs/02 §2026-12-20（四）](02-98260-64560.md) |
 | AVB / FEC 改 system | ❌ 不可行 | 内核 `CONFIG_DM_VERITY_FEC=y` 但运行时**无任何 `*-fec` dm 设备**；vbmeta 为 23 条 chain 的重链式结构；另有厂商私有 `patch_hn-verity` | [docs/13](13-avb-fec-feasibility.md) |
-| CVE-2026-98937（perf callchain 权限绕过） | ✅ 可用（仅信息泄漏，未上机） | `exclude_kernel=1` + `exclude_callchain_kernel=0` 缺陷在树（`core.c:12298-12302`）、`perf_event_paranoid=-1`；产出 2 MiB 粒度 KASLR slide；MagicRoot `targets.conf` 需补 g5859 行 | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
-| CVE-2026-143466（`IPV6_ADDRFORM` stale `pinet6`） | ◐ 可推进（P0 新链候选，未上机） | 6.1.99 根因/转换链逐行吻合；纯 socket 入口、不依赖 tracefs；`sock_ofree` kCFI hash `0x50ad483a` 与 13 槽余数已在本机 `Image`/BTF 核实；待 `addrform_probe` + `perf_slide_probe`/`perf_regs_probe` 只读验证包 | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md) |
-| 2026-12-26 静态评估批次（六 CVE + 后续方向九项） | 已评估（未上机） | 除 98937 可用、143466 可推进外：97935/99235/99163/99490/90329/99489 缺陷在树但 tracefs 封死或需大改；80770 公开链窗口在 6.1 不成立；43284/145930/53361/64366/80775/80521 不可用或不适用 | [docs/10 §2b](10-tested-vuln-matrix.md) |
+| CVE-2026-98937（perf callchain 权限绕过） | ✅ 可用（仅信息泄漏，已实测） | `exclude_kernel=1` + `exclude_callchain_kernel=0` 缺陷在树（`core.c:12298-12302`）、`perf_event_paranoid=-1`；2026-12-27 实测 shell 采到 6000 条内核 IP 样本；产出 2 MiB 粒度 KASLR slide，无写原语；作 143466 的 slide 来源；MagicRoot `targets.conf` 需补 g5859 行 | [docs/08 2026-12-26](08-candidate-surfaces-20261115.md)、文末 12-27 节 |
+| CVE-2026-143466（`IPV6_ADDRFORM` stale `pinet6`） | ✅ 已利用成功（2026-12-27 实测） | 本机 g5859 移植版 `cred_chain_g5859`（K=480 S=4060）：uid=2000 → `LEAK_OK pt_regs/slide` → `CRED_OK` → 16 项 `*_OK` → `ALL_OK` → `PARKED`；`ROOT_CMD` 写 proof（uid=0、full caps、Permissive）；**必须 `VMTRIG=1`**；需已有 Permissive 窗口（perf `REGS_INTR`） | 文末 12-27 节 |
+| CVE-2026-99490（Wacom `shared->pen` UAF） | ✅ 已利用成功（2026-12-27 实测） | canary（worktouch 竞态 1024 喷涂 `WORKTOUCH_RACE=ok`）→ `P3_SELINUX`（enforcing 1↔0）→ `P3_ZERO`（`sig_enforce=N`，仅本 boot）→ `P3_CRED`（uid=0、CapInh/Prm/Eff full）→ proof；需 Permissive 窗口（tracefs 寻址） | 文末 12-27 节 |
+| CVE-2026-90329（hid-nintendo 失败探测 `hidraw` UAF） | ✅ 已利用成功（2026-12-27 实测） | boot #4 第 3 次尝试 `CRED-RACE-HIT`：uid=2000 身份、起始 enforce=1 跑通，`blk_mq_dispatch_wake` 伪造等待队列同时减 `cred->cap_effective` lo/hi 与 `selinux_state.enforcing` → `uid=0`、full cap、`ENFORCE=0`、无 Oops；需 root 辅助 `run_as_shell` 提 `RLIMIT_NOFILE` 32768→131072 + tracefs trigger 已开启 | 文末 12-27 节 |
+| CVE-2026-97935（tracing 命名 hist trigger UAF） | ✅ 已利用成功（2026-12-27 实测） | uid=2000 → `LEAK_OK` → `UAF_RESULT` → `CAP_EFF=0x1ffffffffff` → `CRED_ALL_OK` → `EK97935_ROOT_WINDOW` → proof；自生成 g5859 profile + split-rss writer（helper fault 66 页 + 主线程 `MADV_DONTNEED`）；引擎 `PARKED pid=14440`；需 Permissive 窗口 | 文末 12-27 节 |
+| CVE-2026-99235（tracing hist `field_var_hist` UAF） | ✅ 已利用成功（2026-12-27 实测） | uid=2000 → 三发 hist：`h2a` 翻 `selinux_state.enforcing` → permissive、`h2b` 改 cred（`uid=0 euid=0`）→ exec `/system/bin/sh` 写 proof；需 Permissive 窗口 | 文末 12-27 节 |
+| CVE-2026-99163（tracefs 合成事件字段混淆） | ✅ 可用（只读 kread，已实测） | Permissive/root 下用 `kread_nosu` 流程把 `linux_banner` 运行时指针读回 `Linux version 6.1.99-android14-11-g5859fbdbad8c ...`；非 root 原语 | 文末 12-27 节 |
+| CVE-2026-99489（Wacom `data->dev` 悬垂读 oracle） | ❌ 非 root 线（归档） | 只读 4 字节侧信道、无写原语/提权；公开 harness 强依赖 tracefs 定位且常量面向非 6.1.99 档；本机已有 98499/98937 泄漏，无增量价值 | [docs/08](08-candidate-surfaces-20261115.md) §6 |
+| CVE-2026-80770（hid-nintendo `joycon_ctlr` devres UAF） | ❌ 静态否定（归档） | 6.1.99 失败路径先 `hid_close_report` 再清 `driver`、`devres_release_all` 在其后 → 公开链 6.18 专有窗口不存在；还需 tracefs kfree watcher；root 取样复核不变 | [docs/08](08-candidate-surfaces-20261115.md) §5 |
+| 不可用/不适用复核（43284 / 145930 / 53361 / 64366 / 80775 / 80521） | ❌ 结论不变 | 2026-12-27 用 root 取样复核，仍为不可用/不适用（无 kTLS / 旧同步 GC / 版本下限外 / 代码不在 / 源码反证） | [docs/10 §2b](10-tested-vuln-matrix.md) |
 
 ## 3. 时间线
 
@@ -41,6 +49,7 @@
 | 2026-12-19 ~ 12-20 | 43499 消费端取证（kp8–kp11）→ 已知内核页假 lock → 终局：任意写 + `boot_id` 泄漏 KASLR 成功（docs/03 后半） |
 | 2026-12-20 | 98260 无 root 可行性确认（Hyperbreak 12-15 残留日志）；13:20 adb shell 复现 `uid=0(root)`；下午 MagicRoot.apk v1.0.5 用 98260 + `g264-cga` 起 KernelSU（docs/02 后半） |
 | 2026-12-26 | 纯静态评估（未连 USB）：六 CVE 候选批次（98937 确认 shell 可达，43284/53361/145930 判死，97935/99235 被 tracefs 封死）；ExtractKit 9.770 / 上游 / woshigenm / AwesomeHyper 仓库扫描；后续方向九项深核 → **143466 记为 P0 新链候选**（docs/08 2026-12-26 三节、docs/10 §2b） |
+| 2026-12-26 深夜 ~ 12-27 凌晨 | **真机实测全部候选**（无人值守，网络 adb）：143466（VMTRIG=1 后 `ALL_OK`+`PARKED`）、97935、99235、99490 四阶段、90329（boot #4 第 3 次尝试 `CRED-RACE-HIT`）五条新拿到 `uid=0`；99163 只读 kread 通过；98937 实采内核 IP；多次 90329 探索中一次 panic 重启（boot #4 起 `panic_on_oops=0`）；99489/80770 归档、其余复核不变（文末 12-27 节） |
 
 ## 4. 当前使用流程（每次开机）
 
@@ -327,3 +336,53 @@ echo 1 > /sys/kernel/tracing/events/kprobes/enable           → OK，并实际�
 - ExtractKit 9.770 现役六链（53361、99235、99491、143204、98260、97935）**没有 43284/98937/145930**，也没有任何 6.1.99-g5859 档；对六 CVE 的可达性结论无改变。
 - 可迁移增量：① `calibrate-98260.py` 已在本机 Image+kallsyms 产出 `ek98260-g5859fbdbad8c.profile`（17 键，`static_timer_site=0xffffffc0083897c0`、`selinux_state=0xffffffc00a6d89d0`、`off_task_cred=0x838` 等，与 `ConfigGen.kt` 遗留 g5859 值一致）；② `ek-loader`/`ek-extractko`/`ksu_stage.sh`/`ek_finalize.sh` 后提权装载/收尾流水线 + 已生成的本机全符号表 `ek-g5859fbdbad8c.ksyms`（102,266 符号）；③ `linux_kernel_index.tsv` 含 AMP-AN00 官方 OTA 行（9.0.0.189=664193/8963745685 等）。
 - `woshigenm` / `AwesomeHyper` 其余仓库无 6.1.99 档；`MagicRoot` v1.0.6 的 `targets.conf` 仍无 g5859 行需自补；`woshigenm/OTA-payload-extract` 可用于从官方 OTA 抽 boot.img。
+
+---
+
+## 2026-12-26 深夜 ~ 12-27 凌晨 真机实测（候选批次与后续方向九项全部出决定性结果）
+
+> 无人值守整夜上机（AMP-AN00 / `6.1.99-android14-11-g5859fbdbad8c`，user build，arm64 4K，`CONFIG_ARM64_VA_BITS=39`；shell `uid=2000`、`u:r:shell:s0`）。起点：boot #3 上由 99491 `exp --mode=real_cred` 拿到的临时 root + Permissive。深夜 USB 掉线后按临时变更改为**网络 adb `192.168.2.201:46333`**（不再响铃、仍尽量少重启；此后未再重启）。本仓库不含任何二进制/profile 原件，下表只记结论与证据文件位置（本地产物在 `_assess_20261226/overnight/`，不入库）。
+
+### 1. 最终结果总表（全部候选）
+
+| CVE | 最终结果 | 关键实测数据 | 证据（本地） |
+|---|---|---|---|
+| **143466** | ✅ **root**（per-boot） | `cred_chain_g5859` 以 uid=2000 跑通：`LEAK_OK pt_regs=0xffffff80013b8b80 slide=0x2a03600000` → `CRED_OK` → `UID_OK`…`BSET1_OK`（16 项）→ `ALL_OK` → `PARKED`；`ROOT_CMD` 写 `root_proof.txt`（uid=0、full caps、Permissive）；**必须 `VMTRIG=1`**；跑在 99491 的 Permissive 窗口（`ALREADY_PERMISSIVE`）（perf `REGS_INTR` 在 Enforcing 被 SELinux 拒） | `logs/dry1.log`、`logs/143466_dry480.log`、`logs/143466_run_real.log`、`root_proof.txt` |
+| **99490** | ✅ **root** | 四阶段全过：canary（`1024` 喷涂、`WORKTOUCH_RACE=ok`）→ `P3_SELINUX`（`enforcing` 0→1→0）→ `P3_ZERO`（`sig_enforce` 1→0，proof `SIG_ENFORCE=N`，仅本 boot）→ `P3_CRED`（`ROOT_UID=0`、CapInh/Prm/Eff full）→ `ROOT_CMD` 写 proof（`FINALIZER_DONE`，`ENFORCE=0`，`SLIDE=0x19ca600000`）；需 Permissive 窗口（tracefs 寻址） | `logs/test_99490_{canary,selinux,selinux2,zero,cred}.log`、`99490_proof.txt` |
+| **90329** | ✅ **root**（自包含 SELinux 窗口） | boot #4（slide `0x23d6400000`）以 **uid=2000 shell 身份、起始 enforce=1、CapEff=0** 运行；第 **3** 次尝试 `CRED-RACE-HIT`（`P=0xffffff88802e6000`、`binds=32998`、`enforce=Some('0')`、`CapEff=0xffffffffffffffff`）→ `ROOT_CMD` 写 proof（`Uid 0`、`CapPrm/CapEff 0x000001ffffffffff`、`ENFORCE=0`、`SIG_ENFORCE=Y`、`FINALIZER_DONE`）；无 kernel Oops；需 root 辅助 `run_as_shell` 提 `RLIMIT_NOFILE`（32768→131072）且 tracefs trigger 已预热 | `logs/90329_boot4_cred_attempt.log`、`logs/90329_boot4_cred_loop.status`、`logs/90329_boot4_root_dmesg.log`、`90329_proof.txt` |
+| **97935** | ✅ **root** | uid=2000 → `LEAK_OK` → `UAF_RESULT` → `CAP_EFF=0x1ffffffffff` → `CRED_ALL_OK` → `EK97935_ROOT_WINDOW` → `FINALIZER_DONE`（`Uid 0`、`Enforce: Permissive`、`SLIDE=0x2a03600000`）；引擎 `PARKED pid=14440`；自生成 g5859 profile；6.1.99 `SPLIT_RSS_COUNTING` 下用「helper 线程 fault 66 页 + 主线程 `MADV_DONTNEED`」writer；需 Permissive 窗口 | `logs/test_97935c.log`、`ek97935_proof.txt` |
+| **99235** | ✅ **root** | uid=2000 → 三发 hist：`h2a` 翻 `selinux_state.enforcing`（permissive）、`h2b` 改 cred（`uid=0 euid=0`）→ exec `/system/bin/sh` 写 proof（`SLIDE=0x19ca600000`、`FINALIZER_DONE`）；`SIGCLEAR=skipped_no_symbol`；需 Permissive 窗口 | `logs/test_99235c.log`、`ek99235_proof.txt` |
+| **99163** | ✅ 只读 kread（非 root） | Permissive/root 下 `kread_nosu` 流程把 `linux_banner` 运行时指针读回整串 `Linux version 6.1.99-android14-11-g5859fbdbad8c …`；遇坏页会 fault，需 `panic_on_oops=0` | `logs/test_99163.log` |
+| **98937** | ✅ 只读 slide（非 root） | shell 采样 6000 条内核 IP 样本（`K ffffffdf…`），`perf_event_paranoid=-1`；仅 2 MiB 粒度 KASLR slide | `logs/perf_slide_shell.log`、`logs/test_143466_perf_{slide,regs}.log` |
+| 99489 | ❌ 归档（非 root 线） | 只读 4 字节侧信道 oracle，无写/提权；公开 harness 硬依赖 tracefs 寻址、常量面向非 6.1.99 档；本机已有 98499/98937 泄漏，无增量价值 | 静态判据见 docs/08 §6 |
+| 80770 | ❌ 归档（静态否定） | 6.1.99 失败路径先 `hid_close_report` 再清 `driver`、`devres_release_all` 在其后 → 6.18 专有 `joycon_ctlr` UAF 窗口不存在；还需 tracefs kfree watcher；root 取样复核不变 | docs/08 §5 |
+| 43284 / 145930 / 53361 / 64366 / 80775 / 80521 | ❌ 结论不变 | root 取样复核：仍不可用/不适用（无 `MSG_SPLICE_PAGES`+`USER_NS=n` / 无 kTLS / 旧同步 GC / `< 6.15` 不适用 / 无 `futex_hash_allocate` / 低于 6.1.141 下限） | `logs/root_sample.log` |
+
+**统计**：本夜新增 5 条真机 `uid=0` 通道（143466、99490、90329、97935、99235）——累计 **8 条 CVE** 在本机实测拿到 root（连同 99491、98260、43499）；只读原语 2 条（99163、98937）；非 root/否定归档 2 条（99489、80770）；其余负项结论不变。
+
+### 2. 关键工程手段（为什么之前「环境封死」的几条能跑通）
+
+1. **Permissive 窗口作为 tracefs/perf 前置**：99491 `exp --mode=real_cred` 本身从 shell 可达，拿到临时 root 的同时把 `selinux_state.enforcing` 置 0；此后 shell 身份进程即可写 tracefs（hist trigger/synthetic events/triggers）并用 `perf_event_open(exclude_kernel=0)`。因此 97935 / 99235 / 99490 / 99163 / 143466 的「Enforcing 下 EACCES」只是**首次起步**障碍，一旦 99491 打开窗口即全部可测；docs/10 旧「环境封死」为此前静态阶段的保守判定。
+2. **143466 的 `VMTRIG=1`**：首跑未加 VMTRIG，在喷插座阶段（order-3 页未回 buddy）约 3 秒后 panic 重启；加 `VMTRIG=1`（等 order-3 页回 buddy）后一次跑通。
+3. **90329 的 fd 预算与身份切换**：`cve90329` 的 `cred` 门控要求运行进程 `CapEff==0` 且起始 `enforce=1`，而 shell 的 `RLIMIT_NOFILE` 硬上限仅 32768 → 先前 bind spray 在 20762 被截断、`H` 无法被 `unix_address` 重占。做法：root 父进程 `run_as_shell` 先把子进程 rlimit 提到 131072、设 15 个 shell 组并降 `uid=2000`，再写回 `enforce=1` 后 exec；同时 `PREFILL=12000`、`MAX_BINDS=50000`，命中时 `binds=32998`。命中路径：伪造 `blk_mq_dispatch_wake` 的三个 hctx 等待队列被 `wake_up` 触发，对 `cred->cap_effective` lo/hi 与 `selinux_state.enforcing` 做原子减 → enforce 0 + full CapEff，随后 `ROOT_CMD` 写 proof；`KEEP_PERMISSIVE=1` 保留 Permissive。循环脚本还处理「部分命中」（enforce=0 但未全中 → `su` 写回 1 重试）并抓 dmesg Oops。
+4. **安全护栏**：root 设 `panic_on_oops=0`（仅本 boot）；root 侧 `dmesg -c` 连续落盘（`root_dmesg.log`，1.6 MB）避免 Oops 证据被冲掉；shell 侧每轮 `dmesg` 计数增量抓取。pstore 在本机始终为空、`/proc/last_kmsg` 不存在，panic 只能靠 `cmdline` 的 `reboot_reason=AP_S_PANIC` 与日志断点确认。
+5. **per-boot 量**：KASLR slide、`panic_on_oops`、`sig_enforce` 重启即变；每 boot 需从 root/99491 重取 slide（本夜实测到 `0x2a03600000`（143466/97935 那轮）与 `0x19ca600000`（99490/99235 那轮），boot #4 为 `0x23d6400000`）并重跑 99491 起链。
+
+### 3. 重启与恢复事件
+
+- **2026-12-26 22:0x**：143466 首跑（无 VMTRIG）约 3 秒 panic → 重启；Magisk/su 丢失；99491 exp 重新起链（`real_cred`）并加 `VMTRIG=1` 后成功（`ALL_OK`+`PARKED`），保留 Gorilla 父进程。
+- **2026-12-27 01:46**：90329 cred 循环约第 12/13 次尝试时内核 panic → 重启进入 boot #4（当次 `panic_on_oops=1`；pstore 空；cmdline `reboot_reason=AP_S_PANIC … OnFailurePanic`）。04:28 以 99491 重新拿到 root + Permissive 并设 `panic_on_oops=0`；boot #4 slide = `0x23d6400000`。此后至收尾无重启。
+- **约 05:04**：USB adb 掉线（手机仍在线、同 boot）；su daemon 失效。按新策略改用网络 adb `192.168.2.201:46333`；重新 fire 99491（一次起链在 Wacom anchor `EV_MSC` 探针处失败、属瞬时；05:28 一次成功，slide 未变）；05:32 启动 90329 循环，第 3 次尝试命中，全程无 Oops。
+- 收尾设备状态：boot #4 在线；SELinux **Permissive**（`enforce=0`）；`panic_on_oops=0`；`su -c id` 返回 `uid=0 context=u:r:shell:s0`；`sig_enforce=Y`（99490 的 `N` 仅 boot #3 有效）；遗留 parked 进程（3 个 `exp` 与 1 个 zombie `run_as_shell`）未杀，保持 su/持页链。
+
+### 4. 对「在 adb 下如何利用这些漏洞获取 root」的结论（按前置条件分层）
+
+- **A. 纯 adb shell（无 root、Enforcing）可直接起步 → root**：`CVE-2026-99491`（`exp --mode=real_cred` 无 tracefs 路线：临时 root + 修改版 Magisk + `su` daemon，并打开 Permissive 窗口，是其余链条的总入口）；`CVE-2026-98260`（MagicRoot `run6157_full`：uid=2000 → `uid=0`，可装 KernelSU LKM，per-boot）。
+- **B. 需要已有 root（或其 Permissive 窗口）才能起步 → root**：`143466`（`cred_chain_g5859`，`VMTRIG=1`，需 Permissive 供 perf `REGS_INTR`）、`90329`（uid=2000 身份 + enforce=1 门控；需 root 辅助提 nofile + 预热 tracefs；自包含 enforce→0 窗口）、`99490`、`97935`、`99235`（均需 Permissive 窗口写 tracefs）；`43499`（任意写 + KASLR，本身需 root 前置）。
+- **C. 只读原语（非 root）**：`99163`（tracefs 字符串 kread）、`98937`（perf → 2 MiB KASLR slide）。归档：`99489`（只读 oracle）、`80770`（静态否定）、及负项。
+- 各条的精确命令、二进制与 profile 属本地利用件（不入库）；复现入口见 [docs/09](09-99491-temp-root-magisk.md)（99491）与 [docs/02](02-98260-64560.md)（98260）。
+
+### 5. 产物清单（本地工作区，不入库）
+
+- `overnight/`：`90329_proof.txt`、`99490_proof.txt`、`ek97935_proof.txt`、`ek99235_proof.txt`、`root_proof.txt`、`STATE.md`。
+- `overnight/logs/`：`143466_run_real.log`、`143466_dry480.log`、`dry1.log`、`test_99490_*.log`、`test_97935c.log`、`test_99235c.log`、`90329_boot4_cred_attempt.log`、`90329_boot4_cred_loop.status`、`90329_boot4_root_dmesg.log`、`test_99163.log`、`perf_slide_shell.log`、`root_sample.log`、`config.gz` 等。

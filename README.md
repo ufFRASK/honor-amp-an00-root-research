@@ -1,12 +1,13 @@
 # HONOR 300 PRO (AMP-AN00) 提权研究笔记
 ### 目前进度：
 CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接入 Caffeine 修改版 Magisk，su 弹窗、Zygisk-Next 与 LSPosed 均实测可用（[docs/09](docs/09-99491-temp-root-magisk.md)）；
-**CVE-2026-43499 已在本机跑通任意写 + boot_id 泄漏 KASLR**（[docs/03](docs/03-43499-carrier.md)；该流程**需已有 root**，无 99491 时纯 adb shell 无法提权）；
-**CVE-2026-98260 的无 root 提权已跑通**（[docs/02](docs/02-98260-64560.md)）：2026-12-20 以 adb shell 直接拿到 `uid=0(root)`，并由 MagicRoot.apk v1.0.5 用 98260 + g264-cga 复刻模块把 KernelSU 起起来（`kernelsu` LKM live、`/system_ext/bin/su` 可用、管理器可开）
+CVE-2026-43499 已在本机跑通任意写 + boot_id 泄漏 KASLR（[docs/03](docs/03-43499-carrier.md)；该流程**需已有 root**，无 99491 时纯 adb shell 无法提权）；
+CVE-2026-98260 的无 root 提权已跑通（[docs/02](docs/02-98260-64560.md)）：2026-12-20 以 adb shell 直接拿到 `uid=0(root)`，并由 MagicRoot.apk v1.0.5 用 98260 + g264-cga 复刻模块把 KernelSU 起起来（`kernelsu` LKM live、`/system_ext/bin/su` 可用、管理器可开）；
+**2026-12-26 深夜 ~ 12-27 凌晨真机实测**：143466、99490、90329、97935、99235 五条新拿到 `uid=0`（full CapEff + Permissive）→ 本机**累计 8 条 CVE 实测拿到 root**（[docs/14](docs/14-progress.md) 文末新节、[docs/10](docs/10-tested-vuln-matrix.md)）
 
 > 完整进度与各线状态见 [进度汇报](docs/14-progress.md)。
 > **2026-12-26 整理**：不再为每次进展单开新文档——原 docs/11、12 已并入 [docs/09](docs/09-99491-temp-root-magisk.md)；原 docs/16 并入 [docs/14](docs/14-progress.md)；原 docs/17–22 并入 [docs/03](docs/03-43499-carrier.md)；原 docs/23–26 并入 [docs/02](docs/02-98260-64560.md)。
-> **2026-12-26 静态评估（未上机）**：六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）与 AwesomeHyper 后续方向九项（143466 / 99490 / 90329 / 80770 / 99163 / 99489 / 64366 / 80775 / 80521）已完成纯静态深核：**98937 确认 shell 可达（仅 KASLR slide）**、**143466 记为 P0 新链候选**（纯 socket、不依赖 tracefs），其余按 tracefs 硬墙/6.1 代码顺序/版本区间逐条判定，详见 [docs/08](docs/08-candidate-surfaces-20261115.md) 与 [docs/10](docs/10-tested-vuln-matrix.md) §2b。
+> **2026-12-26 静态评估（未上机）**：六 CVE 候选批次（43284 / 53361 / 97935 / 98937 / 99235 / 145930）与 AwesomeHyper 后续方向九项（143466 / 99490 / 90329 / 80770 / 99163 / 99489 / 64366 / 80775 / 80521）已完成纯静态深核（[docs/08](docs/08-candidate-surfaces-20261115.md)、[docs/10](docs/10-tested-vuln-matrix.md) §2b）；**其最终状态已在 12-27 真机实测更新**：143466（P0）、99490、90329、97935、99235 → ✅ root；99163 ✅ 只读 kread、98937 ✅ 只读 slide；99489 / 80770 归档（非 root 线 / 静态否定）；其余负项不变。
 
 > **关于本仓库**
 >
@@ -15,7 +16,7 @@ CVE-2026-99491 通道已在本机取得**临时 root**（半持久）；已接�
 > - 引用前请自行复核：**43499 消费阶段**现已用 kprobe + fetchargs 取到字段级证据（[docs/03](docs/03-43499-carrier.md) 后半），但本机仍无 pstore/oops 通道，崩溃类结论只能靠 trace 与探针推断。
 > - 本仓库**不含任何可利用二进制**（无 exploit、无镜像、无日志原件），只有文档与只读/零风险的小工具。
 
-HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的三条公开提权路线：
+HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS 9) 上的公开提权路线（三条基线 + 2026-12-27 实测新增五条 root 链）：
 
 | 路线 | 结论 | 文档 |
 |---|---|---|
@@ -25,30 +26,40 @@ HONOR 300 PRO / **AMP-AN00** / Snapdragon 8 Gen 3 (SM8650) / Android 15 (MagicOS
 | CVE-2026-43499（futex PI 栈上假 waiter） | **✅ 已跑通闭环（2026-12-20，需 root 前置）**：伪 waiter 盖章 → 注入已知页假 lock → `rt_mutex_adjust_prio_chain` → `raw_spin_trylock` → `rb_erase` 把 `random_table[4].data` 写成 `loggers` 别名 → `boot_id` 泄漏 `nfulnl_logger` 运行时指针 → 解出 `_text`（与 kallsyms 一致），`EXP_RC=0`；关键修复是 waiter 全程 `SCHED_FIFO(99)` + consumer 同优先级 `FIFO→RR` 触发（避免 `resched_curr` 覆盖内核栈），并发现 kprobe `s1` 自身会压 `pt_regs` 踩掉伪 waiter | [docs/03](docs/03-43499-carrier.md)、[docs/04](docs/04-excluded-hypotheses.md) |
 | KernelSU / LKM late-load | **已走通（MagicRoot 1.0.5，2026-12-20）**：98260 写原语清 `sig_enforce` → `g264-cga` 复刻模块 `ksm-g5859-base.ko` 经 `ko_slide_patch` 打本 boot slide 后 `insmod`（`kernelsu 237568 Live (OE)`，vermagic 精确匹配 g5859）→ `ksud 3.3.1` + su overlay（`/system_ext/bin/su`）→ 管理器可开、`su -c id` 为 `uid=0`。该模块为精简复刻版（su_compat/kernel_umount NOT_SUPPORTED）；`sig_enforce` 目前仍是 N（未还原，重启恢复 Y）。此前 12-15 走 Hyperbreak 旧脚本 + 管理器 LKM 抽壳时在 `[ksu] zero sig_enforce` 崩溃 | [docs/02](docs/02-98260-64560.md)、[docs/14](docs/14-progress.md) |
 | AVB/FEC 缺陷改 system（社区思路） | FEC 内核能力在但**未启用**（无 `*-fec` 设备），攻击前提缺失 ⇒ 本机不可行 | [docs/13](docs/13-avb-fec-feasibility.md) |
-| 后续方向候选（2026-12-26 静态评估，未上机） | **P0 新链候选 CVE-2026-143466**（`IPV6_ADDRFORM` stale `pinet6` → `pt_regs` 伪造 `sk_buff` → `sock_ofree` 任意 32 位减）：6.1.99 根因逐行吻合、纯 socket 入口、不依赖 tracefs，待只读验证包；**98937**（perf callchain bypass）确认 shell 可达仅泄 KASLR slide；99490/90329/80770/99163/99489 被 tracefs 或 6.1 释放顺序挡；64366/80775/80521 不适用 | [docs/08](docs/08-candidate-surfaces-20261115.md)、[docs/10](docs/10-tested-vuln-matrix.md) |
-| **已测漏洞/面一页汇总** | 28 个 CVE + 若干攻击面逐条：机理一句话、适用性、是否上机、最终状态；**3 条已利用成功（99491 / 98260 / 43499）**，98937 可用（仅信息泄漏）、143466 可推进（P0 新链候选），其余均有判死/挂起证据 | [docs/10](docs/10-tested-vuln-matrix.md) |
+| 后续方向九项（2026-12-27 真机实测，全部出决定性结果） | **✅ 五条新拿到 `uid=0`**：**143466**（P0 兑现，纯 socket `IPV6_ADDRFORM`；本机 g5859 移植版，`VMTRIG=1` 后 `ALL_OK`+`PARKED`，需 Permissive 窗口供 perf `REGS_INTR`）、**99490**（Wacom `shared->pen` UAF，四阶段全过）、**90329**（hid-nintendo `hidraw` UAF，自包含 enforce 1→0 窗口，boot #4 第 3 次尝试命中，无 Oops）、**97935**（命名 hist trigger UAF）、**99235**（field_var_hist UAF）；**只读**：99163 ✅ 字符串 kread、98937 ✅ 2 MiB slide；**归档**：99489 ❌ 非 root 只读 oracle、80770 ❌ 6.1 窗口不存在；64366/80775/80521 不适用不变 | [docs/14](docs/14-progress.md) 文末节、[docs/08](docs/08-candidate-surfaces-20261115.md) 回填节 |
+| **已测漏洞/面一页汇总** | 28 个 CVE + 若干攻击面逐条：机理一句话、适用性、是否上机、最终状态；**8 条已利用成功（99491 / 98260 / 43499 / 143466 / 99490 / 90329 / 97935 / 99235）**，98937/99163 可用（只读），其余均有判死/归档/挂起证据 | [docs/10](docs/10-tested-vuln-matrix.md) |
 
-## 目录
+## 目录（按重要性排序）
 
-- [设备基线](docs/01-baseline.md)
-- [98260 / 同机理 64560（含 2026-12-20 无 root 可行性、Hyperbreak.apk、shell→root 复现、MagicRoot/KernelSU）](docs/02-98260-64560.md)
-- [43499：载波、盖章与消费崩溃（含 2026-12-19/20 取证、终局任意写 + KASLR 泄漏、无 root 边界）](docs/03-43499-carrier.md)
-- [43499：被否掉的假设清单](docs/04-excluded-hypotheses.md)
-- [可观测性与收口依据](docs/05-observability.md)
-- [其它排查面（eventpoll / kgsl / f2fs / perf / 厂商私有；含 2026-12-26 补充）](docs/06-other-surfaces.md)
-- [候选面 / 候选 CVE 批次（2026-11-15 eventpoll/kgsl/f2fs/perf/厂商私有；2026-12-26 六 CVE 批次、仓库对照扫描、后续方向九项深核）](docs/08-candidate-surfaces-20261115.md)
-- [99491 临时 root + Caffeine 修改版 Magisk + LSPosed 黑屏定位（2026-12-05/06/13）](docs/09-99491-temp-root-magisk.md)
-- [已测漏洞与攻击面汇总（截至 2026-12-26；含 2026-12-26 静态评估批次 §2b）](docs/10-tested-vuln-matrix.md)
-- [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
-- [进度汇报（全部线路，截至 2026-12-26；含 2026-12-19 拿到临时 root 后逐条复测）](docs/14-progress.md)
-- [UAR（CVE-2026-143204）移植与 Stage 0 判死（2026-12-19）](docs/15-uar-cve-2026-143204-20261219.md)
-- [重启条件与后续方向（2026-12-14 旧计划，已由 12-20 结果取代）](docs/07-restart-conditions.md)
-- [工具](tools/README.md)
-- [鸣谢](ACKNOWLEDGEMENTS.md)
+1. [进度汇报（全部线路总览，截至 2026-12-27；含 12-27 真机实测全记录）](docs/14-progress.md)
+2. [99491 临时 root + Caffeine 修改版 Magisk + LSPosed 黑屏定位（adb shell 起步的主 root 通道）](docs/09-99491-temp-root-magisk.md)
+3. [98260 / 同机理 64560（无 root 的 adb shell → uid=0、MagicRoot/KernelSU 复现）](docs/02-98260-64560.md)
+4. [43499：载波、盖章与消费崩溃（任意写 + KASLR 泄漏，需 root 前置）](docs/03-43499-carrier.md)
+5. [已测漏洞与攻击面汇总（截至 2026-12-27；含全部候选最终状态与统计）](docs/10-tested-vuln-matrix.md)
+6. [候选面 / 后续方向九项深核（2026-11-15 起；含 12-27 实测回填）](docs/08-candidate-surfaces-20261115.md)
+7. [其它排查面（eventpoll / kgsl / f2fs / perf / 厂商私有）](docs/06-other-surfaces.md)
+8. [AVB / FEC 缺陷路线在本机的可行性验证（2026-12-14）](docs/13-avb-fec-feasibility.md)
+9. [UAR（CVE-2026-143204）移植与 Stage 0 判死（2026-12-19）](docs/15-uar-cve-2026-143204-20261219.md)
+10. [43499：被否掉的假设清单](docs/04-excluded-hypotheses.md)
+11. [可观测性与收口依据](docs/05-observability.md)
+12. [设备基线](docs/01-baseline.md)
+13. [重启条件与后续方向（2026-12-14 旧计划，已被后续结果取代）](docs/07-restart-conditions.md)
+14. [工具](tools/README.md)
+15. [鸣谢](ACKNOWLEDGEMENTS.md)
 
 ## 一句话
 
-**99491 提供临时 root（+ 修改版 Magisk）；43499 已在本机跑通「栈上伪 waiter → 任意写 → boot_id 泄漏 KASLR」（需 root 前置）；98260 已能以 adb shell 无 root 直接拿到 `uid=0(root)`，并由 MagicRoot.apk 用 98260 + g264-cga 复刻模块起 KernelSU（per-boot）**；三条主线的判据与复现资产都在本仓库里。2026-12-26 静态评估另记 **P0 新链候选 CVE-2026-143466**（纯 socket、不依赖 tracefs，尚未上机）。
+**99491 提供临时 root（+ 修改版 Magisk，并打开 Permissive 窗口）；98260 以 adb shell 无 root 直接拿到 `uid=0(root)` 并可起 KernelSU（per-boot）；43499 提供任意写 + KASLR（需 root 前置）；2026-12-27 真机新跑通 143466、99490、90329、97935、99235 五条 root 链，99163/98937 提供只读 kread/slide —— 本机累计 8 条 CVE 实测拿到 `uid=0`。**
+
+### adb 下如何获取 root（速查，2026-12-27）
+
+- **A. 纯 adb shell（无 root、Enforcing）就能起步**：
+  1. **CVE-2026-99491**（推荐先跑）：推送并运行 `exp --mode=real_cred`（无 tracefs 路线），得到临时 root + `su`、并把 SELinux 置 Permissive；细节与复现步骤见 [docs/09](docs/09-99491-temp-root-magisk.md)。
+  2. **CVE-2026-98260**（不依赖 99491）：`adb push` 后用 `sh run6157_full.sh` 以 shell 身份拿到 `uid=0(root)`；配 MagicRoot 可起 KernelSU（per-boot，重启失效）；见 [docs/02](docs/02-98260-64560.md)。
+- **B. 已有临时 root（或 99491 的 Permissive 窗口）后**：`143466`（`cred_chain_g5859`，必须 `VMTRIG=1`）、`90329`（uid=2000 身份 + 起始 enforce=1，需 root 辅助提 `RLIMIT_NOFILE` 到 131072 并预热 tracefs；自包含 enforce→0 窗口）、`99490`、`97935`、`99235`（需 Permissive 窗口写 tracefs）；`43499`（任意写 + KASLR，需 root 前置）。见 [docs/14](docs/14-progress.md) 文末节 §4。
+- **C. 只读原语（非 root）**：`99163`（tracefs 字符串 kread）、`98937`（perf → 2 MiB KASLR slide）。
+- **D. 已归档**：`99489`（只读 oracle，非 root）、`80770`（6.1.99 窗口不存在）及 43284/145930/53361/64366/80775/80521 等负项。
+- 说明：利用二进制、profile 与日志原件不在本仓库；各链的具体启动参数与证据位移见本地工作区记录（`docs/14` 文末节列出产物名）。
 
 ### 43499 终局（2026-12-20，详见 [docs/03](docs/03-43499-carrier.md) 后半）
 
