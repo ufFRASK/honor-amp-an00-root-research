@@ -1,4 +1,6 @@
-# 已测漏洞与攻击面汇总（截至 2026-12-05）
+# 已测漏洞与攻击面汇总（截至 2026-12-26）
+
+> **2026-12-26 更新**：98260 与 43499 的最终状态已改变（见下 #3/#5），KernelSU/LKM 已走通（见 [docs/02](02-98260-64560.md) 末节与 [docs/14](14-progress.md)）；本页 2026-12-05 时的“均不可用”结论已过时。
 
 本页把本项目在 AMP-AN00（`6.1.99-android14-11-g5859fbdbad8c`，user 构建，Enforcing，仅 `adb shell`）上**实际评估/测试过的全部漏洞与攻击面**汇总成一页矩阵：每条给出机理一句话、对本机的适用性结论、是否上机验证过、最终状态。判据细节一律见"来源"列指向的文档；本页不重复论证。
 
@@ -14,9 +16,9 @@
 |---|---|---|---|---|---|---|
 | 1 | CVE-2026-99491 | wacom 兄弟设备移除时 `shared->touch_input` 悬垂，pad 事件在已释放 `input_dev` 上触发受控调用链 | 本树未修（< 6.1.193）；uhid/uinput/evdev 全可达；自生成 6.1.99 profile 后整链成立 | **是**（多 boot 复现） | ✅ **已利用成功**：临时 root + userspace Magisk | [docs/09](09-99491-temp-root-magisk.md) |
 | 2 | CVE-2026-98499 | wacom `serial_enforce` 无界 usage 数组越界读，作为 99491 链的 KASLR 泄漏锚点 | idx 推导经 BTF + 反汇编 + 实机复核，端到端控制实验通过 | **是**（实机诊断，随链成功） | ✅ **已利用成功**（99491 链组件） | [docs/09](09-99491-temp-root-magisk.md) |
-| 3 | CVE-2026-98260 | `execve→de_thread` 与 POSIX CPU timer `cleanup_timerqueue` 竞争，`k_itimer` 悬空后 `rb_erase` 形成 8 字节写 | 触发层确定性成立；六类通用载体零命中；同 cache 拿不到可控 node；cred_jar 页复用需 tracefs 分配跟踪而本机 SELinux 全拒 | **是** | ✖ **不可用**（环境不给观测/门控；换环境可接续） | [docs/02](02-98260-64560.md) |
-| 4 | CVE-2026-64560 | 与 98260 同机理（POSIX CPU timer UAF 家族） | 机理与触发同 98260，结论共享 | 未单独上机 | ✖ **不可用**（同 98260） | [docs/02](02-98260-64560.md) |
-| 5 | CVE-2026-43499 | futex PI 栈上伪造 waiter 混入 `rt_mutex_adjust_prio_chain` 消费链 | 载波几何与盖章验证；消费阶段六次崩溃、六个假设全被实验否掉；本机无 oops 通道 | **是** | ✖ **本机结案**（不可用） | [docs/03](03-43499-carrier.md)、[docs/04](04-excluded-hypotheses.md) |
+| 3 | CVE-2026-98260 | `execve→de_thread` 与 POSIX CPU timer `cleanup_timerqueue` 竞争，`k_itimer` 悬空后 `rb_erase` 形成 8 字节写 | 触发层确定性成立；2026-12-20 用 Hyperbreak 的 `exploit-android-key-ptr`（UAF → stream 页回收 → cred 覆写）**以 shell 身份拿到 `uid=0(root)`**；MagicRoot.apk v1.0.5 进而用 98260 + `g264-cga` 复刻模块起 KernelSU（LKM live、su overlay） | **是** | ✅ **已利用成功**（无 root → root，per-boot；并起 KernelSU） | [docs/02](02-98260-64560.md) |
+| 4 | CVE-2026-64560 | 与 98260 同机理（POSIX CPU timer UAF 家族） | 机理与触发同 98260，结论共享；本机未单独上机 | 未单独上机 | ◐ **随 98260 成立**（未单独验证） | [docs/02](02-98260-64560.md) |
+| 5 | CVE-2026-43499 | futex PI 栈上伪造 waiter 混入 `rt_mutex_adjust_prio_chain` 消费链 | 2026-12-20 终局跑通：伪 waiter 盖章 → 已知内核页假 lock → `rb_erase` 写 `&random_table[4].data` → `boot_id` 泄漏 `nfulnl_logger` → 解出 `_text`（与 kallsyms 一致）；**需已有 root 前置**（CAP_SYS_NICE / pagemap PFN），无 root 纯 adb shell 走不通 | **是**（kp46 成功，EXP_RC=0） | ✅ **已利用成功**（任意写 + KASLR 泄漏；root 前置） | [docs/03](03-43499-carrier.md)、[docs/04](04-excluded-hypotheses.md) |
 
 ## 2. 独立评估的候选 CVE（2026-11 批次）
 
@@ -73,13 +75,13 @@
 | 统计项 | 数 |
 |---|---|
 | 主表条目（CVE + 攻击面） | 21（其中独立 CVE 15 个） |
-| ✅ 已利用成功 | 1 条主线（99491；98499 为其链内组件） |
-| ✖ 判不可用/排除/结案 | 16 条 |
-| ◐ 挂起（代码在、触发不在或低优先） | 2 条（98937、40271） |
+| ✅ 已利用成功 | 3 条主线：99491（临时 root，98499 为链内组件）、98260（无 root → uid=0 + KernelSU，2026-12-20）、43499（任意写 + KASLR 泄漏，2026-12-20，需 root 前置） |
+| ✖ 判不可用/排除/结案 | 14 条 |
+| ◐ 挂起 / 随 98260 成立 | 3 条（98937、40271、64560） |
 | ○ 观察面（无可定位缺陷） | 2 条（binder、uhid/uinput） |
 | 环境快速淘汰批次 | 12 面 |
 
-**读法**：本机最终只有 99491 一条走通；其余每条的「为什么不行」都有实测或指令级证据——98260/43499 是环境不给观测，53361 是漏洞根本不在，98432/38349 是窗口不可命中，43503/99233 是权限/SELinux 封死。换设备或放宽环境时，此矩阵即为重启优先级清单。
+**读法**：截至 2026-12-26，本机走通的三条主线是 99491（临时 root + 修改版 Magisk）、98260（无 root → uid=0，MagicRoot 起 KernelSU）、43499（需 root 前置的任意写 + KASLR 泄漏）；其余每条「为什么不行」都有实测或指令级证据——53361 是漏洞根本不在，98432/38349 是窗口不可命中，43503/99233 是权限/SELinux 封死。换设备或放宽环境时，此矩阵即为重启优先级清单。
 
 ## 7. 说明与边界
 

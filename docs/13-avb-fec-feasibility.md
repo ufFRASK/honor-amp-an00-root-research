@@ -61,8 +61,8 @@ version-verity  preload-verity  userdata  hyperhold
 **该 FEC 缺陷路线在本机（AMP-AN00 / 6.1.99-android14-11 / MagicOS 9）不成立**：FEC 内核能力存在但未启用，攻击链的第 2 步前提缺失。结合 vbmeta 链式结构与厂商私有 `patch_hn-verity`，“改 system 装 Magisk 实现开机即 root”的收益/风险比不可接受，**不推荐继续**。
 
 现阶段可行路径仍为：
-- 99491 临时 root + Caffeine 修改版 Magisk（[docs/11](11-magisk-boot-chain.md)）；
-- LSPosed 按 [docs/12](12-lsposed-zygote-black-screen.md) 的两步流程（重启 zygote 时零模块 → 开机后 `4-enable-modules.sh` 恢复）。
+- 99491 临时 root + Caffeine 修改版 Magisk（[docs/09](09-99491-temp-root-magisk.md) 2026-12-06 节）；
+- LSPosed 按 [docs/09](09-99491-temp-root-magisk.md)（2026-12-13 节）的两步流程（重启 zygote 时零模块 → 开机后 `4-enable-modules.sh` 恢复）。
 
 ## 6. 复现（全部只读）
 
